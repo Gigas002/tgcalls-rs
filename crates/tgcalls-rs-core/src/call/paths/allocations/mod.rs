@@ -2,9 +2,9 @@
 //! what comes to it and goes out from it.
 
 use std::collections::VecDeque;
-use std::fmt;
 use std::net::{IpAddr, SocketAddr};
 use std::time::{Duration, Instant};
+use std::{fmt, iter};
 
 use turn_client_proto::api::{TurnConfig, TurnEvent, TurnPollRet, TurnRecvRet};
 use turn_client_proto::prelude::*;
@@ -23,8 +23,10 @@ mod tests;
 const UDP: TransportType = TransportType::Udp;
 /// How long to leave a server alone that refused or didn't answer.
 const RETRY_INTERVAL: Duration = Duration::from_secs(10);
-/// How soon and how late to look after a client that says when it wants to be. It paces its
-/// requests at 50 ms, and it can fail without saying so until it is looked after again.
+/// How long a client waits from one request to the next.
+const PACE: Duration = Duration::from_millis(50);
+/// How soon and how late to look after a client that says when it wants to be. It can fail
+/// without saying so until it is looked after again.
 const WAIT: [Duration; 2] = [Duration::from_millis(10), Duration::from_secs(10)];
 /// The most packets that wait until a server agrees to pass them on.
 const MAX_HELD: usize = 16;
@@ -140,6 +142,13 @@ impl Allocations {
             .find_map(|a| a.poll_packet(clock, now, &mut self.changes))
     }
 
+    /// Gives all addresses back: the packets that do it.
+    pub(super) fn end(&mut self, now: Instant) -> Vec<Packet> {
+        let clock = self.clock;
+        let allocations = self.allocations.iter_mut();
+        allocations.filter_map(|a| a.end(clock, now)).collect()
+    }
+
     /// Whether this is an address at a server.
     pub(super) fn contain(&self, address: SocketAddr) -> bool {
         self.allocations.iter().any(|a| a.relayed == Some(address))
@@ -214,6 +223,20 @@ impl Allocation {
             };
             return None;
         }
+    }
+
+    fn end(&mut self, clock: Clock, now: Instant) -> Option<Packet> {
+        self.relayed.take()?;
+        let mut client = self.client.take()?;
+        let mut tick = clock.tick(now);
+        client.delete(tick).ok()?;
+        // It comes after all that is waiting, and there is no time left to keep the distance.
+        let requests = iter::from_fn(|| {
+            tick += PACE;
+            client.poll_transmit(tick)
+        });
+        let transmit = requests.take(MAX_HELD).last()?;
+        Some(self.packet(transmit.data.to_vec()))
     }
 
     /// Takes what happened to the client; whether something did.

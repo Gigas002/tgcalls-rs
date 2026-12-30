@@ -513,6 +513,8 @@ fn a_turn_server_carries_a_call_that_may_not_go_straight() {
         assert!(took < SECOND, "{took:?}");
     }
     assert_eq!(world.ways[0], 0);
+    let now = world.now;
+    assert_eq!(world.sides.map(|side| side.call.end(now).len()), [1, 1]);
 }
 
 #[test]

@@ -227,6 +227,10 @@ impl Driver {
             }
         }
         self.statistics.hearing = self.call.hearing_stats();
+        let now = clock::now();
+        for packet in self.call.end(now) {
+            self.sockets.send(now, packet);
+        }
         self.statistics
     }
 

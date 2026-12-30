@@ -162,6 +162,11 @@ impl Paths {
         self.relays.handle_timeout(now, connected)
     }
 
+    /// Leaves the servers that would keep something for this device: the packets that do it.
+    pub(super) fn end(&mut self, now: Instant) -> Vec<Packet> {
+        self.allocations.end(now)
+    }
+
     /// The connection from `local` to a server that is reached by TCP broke.
     pub(super) fn disconnected(&mut self, now: Instant, local: SocketAddr, server: SocketAddr) {
         self.relays.disconnected(now, local, server);

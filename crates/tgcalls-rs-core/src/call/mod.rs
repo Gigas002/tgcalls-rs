@@ -399,6 +399,13 @@ impl Call {
         }
     }
 
+    /// Ends the call, and returns what still has to be sent so that the servers don't keep
+    /// anything for it. The peer isn't told: that is what `phone.discardCall` does.
+    #[must_use]
+    pub fn end(mut self, now: Instant) -> Vec<Packet> {
+        self.paths.end(now)
+    }
+
     /// The time passed what the last [`Output::Timeout`] said.
     pub fn handle_timeout(&mut self, now: Instant) {
         self.link.handle_timeout(now);

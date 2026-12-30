@@ -244,6 +244,24 @@ fn a_removed_address_has_none_at_the_server() {
 }
 
 #[test]
+fn an_address_is_given_back_at_the_end() {
+    let (mut way, relayed) = Way::open();
+    assert_eq!(way.say(relayed, CHECK), None);
+    way.run(SECOND);
+    let sound = (peer(), relayed, SOUND.to_vec());
+    assert_eq!(way.helper.receive(way.now, &sound).len(), 1);
+    way.say(relayed, SOUND);
+    let last = way.allocations.end(way.now);
+    assert_eq!(last.len(), 1);
+    for packet in last {
+        let datagram = (packet.source, packet.destination, packet.data);
+        way.helper.receive(way.now, &datagram);
+    }
+    assert_eq!(way.helper.receive(way.now, &sound), []);
+    assert_eq!(way.allocations.end(way.now), []);
+}
+
+#[test]
 fn debug_output_has_no_secrets() {
     let (way, _) = Way::open();
     let shown = format!("{:?}", way.allocations);
