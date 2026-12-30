@@ -2,7 +2,9 @@
 
 pub mod channel;
 pub mod compression;
+pub mod link;
 pub mod message;
 
 pub use channel::SctpChannel;
+pub use link::SignalingLink;
 pub use message::{MediaState, Message, Rotation, VideoState};
