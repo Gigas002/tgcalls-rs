@@ -15,7 +15,10 @@ use tokio::sync::mpsc;
 
 use crate::call::{Call, CallEvent, Microphone, Ports, Speaker, Statistics};
 use crate::network::{Conditions, Dice, Interfaces};
-use crate::{Result, clock};
+use crate::{Error, Result, clock};
+use relay::LocalRelay;
+
+mod relay;
 
 #[cfg(test)]
 mod tests;
@@ -37,6 +40,9 @@ pub struct Trial {
     pub conditions: Conditions,
     /// The share of signaling packets that get lost, from 0 to 1.
     pub signaling_loss: f64,
+    /// Only through a relay on this device, as a call goes whose sides don't trust each other
+    /// with their addresses.
+    pub relay: bool,
 }
 
 /// How it went.
@@ -46,6 +52,8 @@ pub struct Report {
     pub connected_after: Option<Duration>,
     /// How often the connection was lost.
     pub losses: usize,
+    /// How many packets the relay passed on, if there was one.
+    pub relayed: Option<u64>,
     /// How it was for the caller.
     pub caller: Experience,
     /// How it was for the callee.
@@ -67,12 +75,20 @@ pub struct Experience {
 ///
 /// # Errors
 ///
-/// [`Error`](crate::Error) if the calls can't be set up or break down.
+/// [`Error`] if the calls can't be set up or break down.
 pub async fn try_call(trial: Trial) -> Result<Report> {
     let start = clock::now();
-    let (to_caller, to_callee) = (Line::default(), Line::default());
-    let mut caller = Peer::new(Role::Caller, trial.conditions, &to_callee, &to_caller)?;
-    let mut callee = Peer::new(Role::Callee, trial.conditions, &to_caller, &to_callee)?;
+    let relay = match trial.relay {
+        true => Some(LocalRelay::start().await.map_err(Error::Relay)?),
+        false => None,
+    };
+    let settings = Settings {
+        peer_to_peer: relay.is_none(),
+        servers: relay.iter().map(|relay| relay.server().clone()).collect(),
+    };
+    let lines = [Line::default(), Line::default()];
+    let mut caller = Peer::new(Role::Caller, &settings, trial.conditions, &lines)?;
+    let mut callee = Peer::new(Role::Callee, &settings, trial.conditions, &lines)?;
     let mut dice = Dice::new(trial.signaling_loss, trial.conditions.seed);
     let mut connected_after = None;
     let mut end: Option<tokio::time::Instant> = None;
@@ -112,6 +128,7 @@ pub async fn try_call(trial: Trial) -> Result<Report> {
     Ok(Report {
         connected_after,
         losses,
+        relayed: relay.map(|relay| relay.passed()),
         caller: caller.stop().await?,
         callee: callee.stop().await?,
     })
@@ -125,7 +142,17 @@ struct Peer {
 }
 
 impl Peer {
-    fn new(role: Role, conditions: Conditions, outgoing: &Line, incoming: &Line) -> Result<Self> {
+    /// `lines` are the caller's and the callee's to the other.
+    fn new(
+        role: Role,
+        settings: &Settings,
+        conditions: Conditions,
+        lines: &[Line; 2],
+    ) -> Result<Self> {
+        let (outgoing, incoming) = match role {
+            Role::Caller => (&lines[0], &lines[1]),
+            Role::Callee => (&lines[1], &lines[0]),
+        };
         let ports = Ports {
             microphone: Box::new(Mouth {
                 sample: 0,
@@ -144,11 +171,7 @@ impl Peer {
         };
         // Both sides are here: the key protects nothing.
         let key = CallKey::new(&[1; KEY_LEN], role)?;
-        let settings = Settings {
-            peer_to_peer: true,
-            servers: Vec::new(),
-        };
-        let (call, events) = Call::start(&key, &settings, ports)?;
+        let (call, events) = Call::start(&key, settings, ports)?;
         Ok(Self {
             call,
             events,

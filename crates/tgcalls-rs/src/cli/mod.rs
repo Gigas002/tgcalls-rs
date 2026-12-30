@@ -48,6 +48,9 @@ pub struct CallArgs {
     /// Which packets get lost: the same ones for the same number
     #[arg(long, value_name = "N", default_value_t = 1)]
     pub seed: u64,
+    /// Go through a relay, as calls do that hide the peers' addresses
+    #[arg(long)]
+    pub relay: bool,
 }
 
 impl From<&CallArgs> for Trial {
@@ -60,6 +63,7 @@ impl From<&CallArgs> for Trial {
                 seed: args.seed,
             },
             signaling_loss: args.signaling_loss / 100.0,
+            relay: args.relay,
         }
     }
 }

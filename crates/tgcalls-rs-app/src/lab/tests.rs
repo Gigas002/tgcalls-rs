@@ -9,6 +9,7 @@ fn trial(loss: f64, delay: u64) -> Trial {
             seed: 3,
         },
         signaling_loss: 0.0,
+        relay: false,
     }
 }
 
@@ -16,7 +17,7 @@ fn trial(loss: f64, delay: u64) -> Trial {
 async fn both_sides_are_heard_and_the_delay_is_found() {
     let report = try_call(trial(0.0, 40)).await.unwrap();
     assert!(report.connected_after.is_some());
-    assert_eq!(report.losses, 0);
+    assert_eq!((report.losses, report.relayed), (0, None));
     for side in [report.caller, report.callee] {
         assert!(side.syllables > 0, "{side:?}");
         // The network's and the length of a frame at least.
@@ -33,6 +34,18 @@ async fn lost_packets_are_noticed() {
     let caller = report.caller.statistics;
     assert!(caller.packets.1 < report.callee.statistics.packets.0);
     assert!(caller.hearing.recovered + caller.hearing.concealed > 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_relay_carries_everything() {
+    let mut trial = trial(0.0, 5);
+    trial.relay = true;
+    let report = try_call(trial).await.unwrap();
+    let relayed = report.relayed.unwrap();
+    for side in [report.caller, report.callee] {
+        assert!(side.syllables > 0, "{side:?}");
+        assert!(relayed > side.statistics.packets.0, "{relayed}");
+    }
 }
 
 #[test]

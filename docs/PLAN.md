@@ -39,12 +39,13 @@ Chosen (details in [DECISIONS.md](DECISIONS.md)):
 
 ```text
 SUPPORTED_VERSIONS                   what to put in phoneCallProtocol.library_versions
-Call::start(&CallKey, Ports)         a private call and the events it sends; servers and the
-                                     choice of a version come with steps 2.2 and 3.1
+Call::start(&CallKey, &Settings,     a private call and the events it sends; the choice of a
+            Ports)                   version comes with step 3.1
   .receive_signaling(bytes)          an updatePhoneCallSignalingData
   .set_muted(bool)                   the microphone
   .stop()                            ends the call, returns its statistics
   .set_low_battery(bool)             what the peer is told about this device
+Settings                             whether addresses may be told, Telegram's servers
 Ports                                microphone, speaker, this device's addresses
 CallEvent                            signaling out, connection state, what the peer sends
 ```
@@ -60,7 +61,7 @@ tgcalls-rs call [OPTIONS]            a call between two local peers; prints a re
     --delay <MS>                     one-way delay of media packets (0)
     --signaling-loss <PERCENT>       signaling packets lost (0)
     --seed <N>                       which packets get lost: the same for the same number (1)
-    --relay                          only through a local reflector (with step 2.2)
+    --relay                          only through a local reflector
 ```
 
 **Output**: the report on stdout, one `key: value` line each. **Exit codes**: 0 success, 1
@@ -124,7 +125,7 @@ runs before a push.
 ### 2. Private voice calls, complete
 
 - [x] 2.1 `reflector/`: framing and candidates; test: vectors from the original's layout.
-- [ ] 2.2 Reflectors over UDP in the driver, a local reflector, `--relay`.
+- [x] 2.2 Reflectors over UDP in the driver, a local reflector, `--relay`.
 - [ ] 2.3 Reflectors over TCP.
 - [ ] 2.4 STUN servers: server-reflexive candidates.
 - [ ] 2.5 TURN servers.

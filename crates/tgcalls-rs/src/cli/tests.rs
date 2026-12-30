@@ -20,7 +20,11 @@ fn a_call_is_perfect_by_default() {
     let trial = Trial::from(&call(&[]).unwrap());
     assert_eq!(trial.talk, Duration::from_secs(5));
     assert_eq!((trial.conditions.loss, trial.signaling_loss), (0.0, 0.0));
-    assert_eq!(trial.conditions.delay, Duration::ZERO);
+    assert_eq!(
+        (trial.conditions.delay, trial.relay),
+        (Duration::ZERO, false)
+    );
+    assert!(Trial::from(&call(&["--relay"]).unwrap()).relay);
 }
 
 #[test]

@@ -26,6 +26,9 @@ pub(super) fn run(args: &CallArgs, out: &mut impl Write) -> Result<(), Error> {
 fn write(report: &Report, connected_after: Duration, out: &mut impl Write) -> io::Result<()> {
     writeln!(out, "connected after: {} ms", connected_after.as_millis())?;
     writeln!(out, "connection lost: {} times", report.losses)?;
+    if let Some(relayed) = report.relayed {
+        writeln!(out, "relay passed on: {relayed} packets")?;
+    }
     write_side("caller", &report.caller, out)?;
     write_side("callee", &report.callee, out)?;
     out.flush()

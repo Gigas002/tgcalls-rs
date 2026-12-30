@@ -15,6 +15,7 @@ fn the_report_has_a_line_for_everything() {
     let report = Report {
         connected_after: None,
         losses: 1,
+        relayed: Some(530),
         caller: side,
         callee: Experience::default(),
     };
@@ -23,6 +24,7 @@ fn the_report_has_a_line_for_everything() {
     let expected = "\
 connected after: 75 ms
 connection lost: 1 times
+relay passed on: 530 packets
 caller heard: 9 syllables
 caller mouth to ear: 61 ms
 caller played: 240 packets

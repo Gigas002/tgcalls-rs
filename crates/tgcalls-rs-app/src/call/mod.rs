@@ -11,7 +11,7 @@ use tgcalls_rs_core::signaling::MediaState;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
-use crate::network::{Conditions, Datagram, Interfaces, Sockets, SystemInterfaces};
+use crate::network::{Conditions, Datagram, Interfaces, MAX_DATAGRAM, Sockets, SystemInterfaces};
 use crate::{Error, Result, clock};
 
 #[cfg(test)]
@@ -25,8 +25,6 @@ const MAX_BACKLOG: Duration = Duration::from_millis(200);
 const NETWORK_CHECK: Duration = Duration::from_secs(2);
 /// Commands that wait until the call gets to them. More make the caller wait.
 const COMMANDS: usize = 64;
-/// The largest datagram that is read whole; peers send at most 1500 bytes.
-const MAX_DATAGRAM: usize = 2048;
 
 /// Where the sound to send comes from.
 pub trait Microphone: Send {

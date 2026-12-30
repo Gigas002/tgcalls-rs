@@ -23,6 +23,9 @@ const ANYWHERE: [IpAddr; 2] = [
     IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1)),
 ];
 
+/// The largest datagram that is read whole; peers send at most 1500 bytes.
+pub(crate) const MAX_DATAGRAM: usize = 2048;
+
 /// Finds the addresses this device has now, at most one of each family.
 pub trait Interfaces: Send {
     /// The addresses.

@@ -17,6 +17,7 @@ calls between two peers on this device, without Telegram or a sound card:
 tgcalls-rs versions                     # the protocol versions, newest first
 tgcalls-rs call                         # talks for 5 s and reports how it went
 tgcalls-rs call --loss 10 --delay 100   # in a network that loses 10% and takes 100 ms
+tgcalls-rs call --relay                 # through a relay, as calls that hide addresses do
 ```
 
 ## Development
