@@ -1,8 +1,10 @@
 //! Sound: 48 kHz, one channel, 16-bit samples.
 
 pub mod codec;
+pub mod jitter;
 
 pub use codec::{Decoder, Encoder};
+pub use jitter::JitterBuffer;
 
 /// Samples per second of everything here.
 pub const SAMPLE_RATE: u32 = 48_000;

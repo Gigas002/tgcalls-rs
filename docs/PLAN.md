@@ -110,6 +110,8 @@ runs before a push.
 - [ ] 1.4 `signaling/channel/`: SCTP over signaling updates; test: loss, reordering, and
       `dcsctp` as the other side in both roles.
 - [ ] 1.5 `audio/codec/`: Opus; test: a tone survives, loss is concealed; measured.
+- [ ] 1.5b `audio/jitter/`: adaptive delay, concealment, error correction; test: simulated
+      jitter, loss, stalls and restarts.
 - [ ] 1.6 `call/`: negotiation and media over `str0m`; test: two calls joined in memory;
       checked by hand against libwebrtc (Electron).
 - [ ] 1.7 `driver/`: sockets, timers and ports; test: a call over loopback.
@@ -124,7 +126,6 @@ runs before a push.
 - [ ] 2.5 TURN servers.
 - [ ] 2.6 Connection state as the original reports it: 2 s before reconnecting, failure
       after 20 s, ICE restart by the caller at most every 5 s.
-- [ ] 2.7 The jitter buffer: adaptive delay, concealment, error correction.
 - [ ] 2.8 `audio-processing`; test: an echo is removed.
 - [ ] 2.9 A checklist for a first call with an official app, for the user.
 
