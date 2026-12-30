@@ -4,6 +4,7 @@
 //! The template's placeholders, [`counter`] and [`greeting`], go once the program does
 //! something real.
 
+pub mod audio;
 pub mod counter;
 mod error;
 pub mod greeting;

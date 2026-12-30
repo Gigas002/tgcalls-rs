@@ -309,3 +309,15 @@ and its server starts an association for every INIT; `SctpChannel` lets neither 
 **Alternatives**: `dcsctp` for both (a second SCTP in the program, and less used outside
 WebRTC); our own (thousands of lines). **Cost**: until `str0m` moves from `sctp-proto` 0.10,
 two versions of it are compiled.
+
+## 2026-12-30 opus-pure for the voice codec
+
+**Decision**: `opus-pure` 0.2. **Why**: measured on 11 s of recorded speech against libopus
+1.6.1: every packet decodes to the same final range as libopus (bit-exact decoding), and its
+encoder is as good (mean spectral distance to the original at 32 kb/s 2.67 dB, libopus
+2.63 dB; with 10% of the packets lost and rebuilt 2.87 dB, libopus 2.81 dB). A minute takes
+632 ms to encode (libopus 605 ms) and 75 ms to decode (110 ms). It has no dependencies.
+**Alternatives**: `opus-rs` (same quality, a minute takes 944 ms to encode); `ropus` (its
+build script needs a C compiler); libopus (C). **Cost**: it uses `unsafe` for its SIMD, in its
+own code only; it is young (August 2026), so the comparison above should be repeated when its
+minor version changes.

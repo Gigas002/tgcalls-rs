@@ -1,0 +1,144 @@
+//! The voice codec of every Telegram call: Opus, with the error correction that lets a lost
+//! packet be rebuilt from the one after it.
+
+use opus_pure::{Application, OpusDecoder, OpusEncoder};
+
+use super::{FRAME_LEN, MAX_PACKET_SAMPLES, SAMPLE_RATE};
+use crate::{Error, Result};
+
+#[cfg(test)]
+mod tests;
+
+/// The bitrate tgcalls sends voice at.
+pub const DEFAULT_BITRATE: u32 = 32_000;
+/// Opus' own limits.
+const BITRATES: std::ops::RangeInclusive<u32> = 6_000..=510_000;
+/// The largest packet Opus makes of a 20 ms frame.
+const MAX_FRAME_BYTES: usize = 1275;
+/// Trades processor time for quality, from 0 to 10: WebRTC's choice on computers.
+const COMPLEXITY: i32 = 9;
+
+/// Turns frames of samples into packets.
+#[derive(Debug)]
+pub struct Encoder {
+    inner: OpusEncoder,
+}
+
+impl Encoder {
+    /// An encoder for speech at [`DEFAULT_BITRATE`].
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Audio`] if the codec refuses its settings.
+    pub fn new() -> Result<Self> {
+        let mut inner =
+            OpusEncoder::new(SAMPLE_RATE as i32, 1, Application::Voip).map_err(audio_error)?;
+        inner.complexity = COMPLEXITY;
+        inner.use_inband_fec = true;
+        let mut encoder = Self { inner };
+        encoder.set_bitrate(DEFAULT_BITRATE);
+        Ok(encoder)
+    }
+
+    /// Changes the bitrate, in bits per second, to the nearest one Opus has.
+    pub fn set_bitrate(&mut self, bitrate: u32) {
+        self.inner.bitrate_bps = bitrate.clamp(*BITRATES.start(), *BITRATES.end()) as i32;
+    }
+
+    /// Says how many percent of the packets get lost: the more, the more of the bitrate goes
+    /// into rebuilding them.
+    pub fn set_expected_loss(&mut self, percent: u8) {
+        self.inner.packet_loss_perc = i32::from(percent.min(100));
+    }
+
+    /// Encodes one frame.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::FrameLength`] if it hasn't [`FRAME_LEN`] samples, [`Error::Audio`] if the codec
+    /// fails.
+    pub fn encode(&mut self, frame: &[i16]) -> Result<Vec<u8>> {
+        if frame.len() != FRAME_LEN {
+            return Err(Error::FrameLength { len: frame.len() });
+        }
+        let mut packet = vec![0; MAX_FRAME_BYTES];
+        let len = self
+            .inner
+            .encode_s16(frame, FRAME_LEN, &mut packet)
+            .map_err(audio_error)?;
+        packet.truncate(len);
+        Ok(packet)
+    }
+}
+
+/// Turns packets back into samples, and makes up for the ones that are missing.
+#[derive(Debug)]
+pub struct Decoder {
+    inner: OpusDecoder,
+}
+
+impl Decoder {
+    /// A decoder.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Audio`] if the codec refuses its settings.
+    pub fn new() -> Result<Self> {
+        let inner = OpusDecoder::new(SAMPLE_RATE as i32, 1).map_err(audio_error)?;
+        Ok(Self { inner })
+    }
+
+    /// Decodes a packet: up to [`MAX_PACKET_SAMPLES`], whatever the sender chose.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Audio`] if it isn't an Opus packet.
+    pub fn decode(&mut self, packet: &[u8]) -> Result<Vec<i16>> {
+        if packet.is_empty() {
+            // The codec takes an empty packet for a lost one.
+            return Err(Error::Audio {
+                reason: "the packet is empty".into(),
+            });
+        }
+        let mut samples = vec![0; MAX_PACKET_SAMPLES];
+        let len = self
+            .inner
+            .decode_s16(packet, MAX_PACKET_SAMPLES, &mut samples)
+            .map_err(audio_error)?;
+        samples.truncate(len);
+        Ok(samples)
+    }
+
+    /// Makes up a frame in place of one that is lost, from what came before it.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Audio`] if the codec fails.
+    pub fn conceal(&mut self) -> Result<Vec<i16>> {
+        let mut samples = vec![0; FRAME_LEN];
+        self.inner
+            .decode_s16(&[], FRAME_LEN, &mut samples)
+            .map_err(audio_error)?;
+        Ok(samples)
+    }
+
+    /// Rebuilds a lost frame from the packet after it, which still has to be
+    /// [decoded](Self::decode) itself. Without anything to rebuild it from, this conceals it.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Audio`] if `next` isn't an Opus packet.
+    pub fn recover(&mut self, next: &[u8]) -> Result<Vec<i16>> {
+        let mut samples = vec![0; FRAME_LEN];
+        self.inner
+            .decode_fec_s16(next, FRAME_LEN, &mut samples)
+            .map_err(audio_error)?;
+        Ok(samples)
+    }
+}
+
+fn audio_error(e: opus_pure::Error) -> Error {
+    Error::Audio {
+        reason: e.to_string(),
+    }
+}

@@ -10,6 +10,7 @@ May depend on: no workspace crate ([crates/README.md](../README.md)).
 - [`packet`](src/packet/mod.rs): the encryption of packets sent outside DTLS.
 - [`signaling`](src/signaling/mod.rs): what peers tell each other through Telegram's servers:
   the messages, their compression, and the reliable channel they go over.
+- [`audio`](src/audio/mod.rs): the voice codec, Opus.
 
 Until the program does something real, the template's placeholders stay:
 [`counter`](src/counter/mod.rs), [`greeting`](src/greeting/mod.rs) and the feature `extra`.

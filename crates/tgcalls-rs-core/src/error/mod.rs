@@ -41,6 +41,18 @@ pub enum Error {
     /// A signaling message's compressed data is damaged.
     #[error("cannot decompress a signaling message")]
     Compression,
+    /// A frame of sound doesn't last 20 ms.
+    #[error("a frame of sound has {len} samples, not 960")]
+    FrameLength {
+        /// The samples it has.
+        len: usize,
+    },
+    /// The voice codec failed, or was given something that isn't its packet.
+    #[error("the voice codec failed: {reason}")]
+    Audio {
+        /// The codec's complaint.
+        reason: String,
+    },
     /// The signaling channel can't be opened.
     #[error("cannot open the signaling channel: {reason}")]
     Channel {

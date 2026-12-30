@@ -21,6 +21,7 @@ constant_time_eq = "0.6"
 ctr = "0.10"
 dcsctp = "0.1"
 flate2 = "1"
+opus-pure = "0.2"
 sctp-proto = "0.11"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -33,6 +34,10 @@ zeroize = { version = "1", features = ["derive"] }
 [workspace.lints.rust]
 missing_docs = "warn"
 unsafe_code = "forbid"
+
+# Codecs and ciphers are too slow for tests without optimization.
+[profile.dev.package."*"]
+opt-level = 2
 
 [profile.release]
 strip = true
