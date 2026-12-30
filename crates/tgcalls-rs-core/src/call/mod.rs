@@ -594,10 +594,15 @@ impl Call {
         };
         let messages: Vec<Message> = self.candidates[self.announced..]
             .iter()
-            .map(|candidate| Message::Candidate {
-                sdp: candidate.to_sdp_string(),
-                mid: described.mid.clone(),
-                mline: 0,
+            .filter_map(|candidate| {
+                // The peer ignores an address with the tag of an earlier description, and that
+                // is what the candidate itself has after a restart.
+                let line = CandidateLine::parse(&candidate.to_sdp_string())?;
+                Some(Message::Candidate {
+                    sdp: format!("{} ufrag {}", line.plain(candidate.addr()), described.ufrag),
+                    mid: described.mid.clone(),
+                    mline: 0,
+                })
             })
             .collect();
         self.announced = self.candidates.len();

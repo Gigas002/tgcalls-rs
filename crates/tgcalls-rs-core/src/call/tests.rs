@@ -525,6 +525,40 @@ fn addresses_are_told_after_the_description() {
     );
 }
 
+/// libwebrtc drops addresses with the tag of an earlier description.
+#[test]
+fn addresses_are_told_again_with_every_new_way_to_connect() {
+    let mut script = Script::new(Role::Callee);
+    let host = SocketAddr::from(([10, 0, 0, 2], 4000));
+    script.call.add_host(script.now, host).unwrap();
+    let mut peer = peer();
+    let mut tags = Vec::new();
+    for _ in 0..3 {
+        let mut changes = peer.sdp_api();
+        if tags.is_empty() {
+            changes.add_media(MediaKind::Audio, Direction::SendRecv, None, None, None);
+        } else {
+            changes.ice_restart(true);
+        }
+        let (offer, pending) = changes.apply().unwrap();
+        let sdp = offer.to_sdp_string();
+        let said = script.say(&Message::Offer { sdp });
+        let [
+            Message::Answer { sdp: answer },
+            Message::Candidate { sdp, .. },
+        ] = &said[..]
+        else {
+            panic!("{said:?}");
+        };
+        let tag = sdp::attribute(answer, "ice-ufrag").unwrap().to_owned();
+        assert!(sdp.ends_with(&format!(" ufrag {tag}")), "{sdp}");
+        assert!(!tags.contains(&tag));
+        tags.push(tag);
+        let answer = answer_in(&said).unwrap();
+        peer.sdp_api().accept_answer(pending, answer).unwrap();
+    }
+}
+
 #[test]
 fn of_two_offers_at_once_the_caller_gives_way() {
     let mut script = Script::new(Role::Caller);
