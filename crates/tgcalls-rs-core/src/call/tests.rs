@@ -53,6 +53,10 @@ fn every_version_connects_soon() {
 #[test]
 fn every_version_connects_when_signaling_gets_lost() {
     for version in SUPPORTED_VERSIONS {
+        if version == Version::V7 {
+            // Nothing is sent again there.
+            continue;
+        }
         let mut world = World::with(&speaking(version));
         world.signaling_loss = 40;
         world.run(SECOND * 15);

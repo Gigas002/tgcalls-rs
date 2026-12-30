@@ -142,7 +142,7 @@ runs before a push.
 - [x] 3.1 10.0.0: signaling without SCTP, with its own acknowledgements.
 - [x] 3.2 8.0.0, 9.0.0, 12.0.0 and 13.0.0: channels negotiated without SDP; test: calls
       with tgcalls itself, built for this.
-- [ ] 3.3 7.0.0: signaling without acknowledgements.
+- [x] 3.3 7.0.0: signaling without acknowledgements.
 - [ ] 3.4 A handshake that doesn't wait a second for each packet that gets lost; measured.
 - [ ] 3.5 What the server may ask for in `phoneCall.custom_parameters`: encryption without DTLS
       (`network_use_mtproto`), signaling framed another way (`network_kcp_experiment`,
@@ -215,3 +215,4 @@ runs before a push.
 - [x] 3.2 (7c5dc9d, 7a52317): by hand, calls with tgcalls (158c681, with Telegram Desktop's
       WebRTC) in every version and both roles: muting, outages, a change of address, 10% loss,
       30% loss of signaling
+- [x] 3.3 7.0.0: the same calls, without a loss of signaling, which nothing makes up for there

@@ -13,7 +13,9 @@ mod tests;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum Version {
-    /// The streams are negotiated one by one, in messages that are acknowledged one by one.
+    /// The streams are negotiated one by one, in messages that stay lost if they get lost.
+    V7,
+    /// The same, in messages that are acknowledged one by one.
     V8,
     /// The same as 8.0.0.
     V9,
@@ -22,20 +24,21 @@ pub enum Version {
     /// The same over SCTP, compressed: what Telegram's apps use.
     #[default]
     V11,
-    /// The streams are negotiated as in 8.0.0, the messages travel as in 11.0.0.
+    /// The streams are negotiated as in 7.0.0, the messages travel as in 11.0.0.
     V12,
     /// The same as 12.0.0.
     V13,
 }
 
 /// The versions a call can use, newest first.
-pub const SUPPORTED_VERSIONS: [Version; 6] = [
+pub const SUPPORTED_VERSIONS: [Version; 7] = [
     Version::V13,
     Version::V12,
     Version::V11,
     Version::V10,
     Version::V9,
     Version::V8,
+    Version::V7,
 ];
 
 impl Version {
@@ -43,6 +46,7 @@ impl Version {
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::V7 => "7.0.0",
             Self::V8 => "8.0.0",
             Self::V9 => "9.0.0",
             Self::V10 => "10.0.0",

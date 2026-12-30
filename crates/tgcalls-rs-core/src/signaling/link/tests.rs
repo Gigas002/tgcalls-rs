@@ -64,6 +64,9 @@ fn a_message_with_another_key_is_ignored() {
 #[test]
 fn a_lost_packet_is_sent_again() {
     for version in SUPPORTED_VERSIONS {
+        if version == Version::V7 {
+            continue;
+        }
         let start = Instant::now();
         let mut caller = link(version, Role::Caller, 1, start);
         let mut callee = link(version, Role::Callee, 1, start);

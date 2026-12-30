@@ -1,4 +1,4 @@
-//! Negotiation of streams: versions 8.0.0, 9.0.0, 12.0.0 and 13.0.0.
+//! Negotiation of streams: versions 7.0.0 to 9.0.0, 12.0.0 and 13.0.0.
 //!
 //! Each side says once how to connect to it. The data channel is there without a word. Then
 //! each side offers the streams it wants to send, all of them every time, and the other one
