@@ -491,3 +491,16 @@ packets. **Alternatives**: only ever telling `opus-pure` that it hears speech (2
 10.7 times); `opus-rs` for both. **Cost**: two libraries for one codec; `opus-rs` uses `unsafe`
 for its SIMD too, and has no required dependencies. When either gets a new minor version, both
 comparisons should be repeated.
+
+## 2026-12-30 PulseAudio's protocol for microphones and speakers on Linux
+
+**Decision**: `pulseaudio` 0.3, in a crate of its own that a client may leave out. **Why**: it
+speaks the protocol of the sound server in Rust, without a C library, and both PulseAudio and
+PipeWire answer to it: a desktop has one of them. Through two virtual devices of a
+PipeWire 1.6, sound takes 104 to 126 ms from the microphone of one side to the speaker of the
+other, of which 48 ms are the call's; both devices together take 6% of a processor core. A
+device that is unplugged, and a sound server that is started again, are survived.
+**Alternatives**: `cpal` (links libasound, which is C); `pipewire` (links libpipewire); ALSA's
+devices without a server (a desktop's server holds them). **Cost**: `unsafe` in two places; each connection is a thread,
+which we end ourselves, for the crate leaves it waiting; it says nothing when the server ends a
+stream, so we look every 2 s whether sound still moves; it clears 1 MiB for each piece it reads.

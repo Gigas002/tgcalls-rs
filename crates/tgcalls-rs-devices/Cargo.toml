@@ -1,0 +1,27 @@
+[package]
+name = "tgcalls-rs-devices"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "This system's microphones and speakers for the calls of tgcalls-rs-app"
+keywords.workspace = true
+repository.workspace = true
+
+[dependencies]
+tgcalls-rs-app.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+pulseaudio.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+
+[features]
+default = []
+
+[lints]
+workspace = true
