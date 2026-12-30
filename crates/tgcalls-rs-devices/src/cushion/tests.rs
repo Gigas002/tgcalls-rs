@@ -79,6 +79,18 @@ fn devices_may_take_pieces_of_any_length() {
 }
 
 #[test]
+fn devices_have_bytes() {
+    let cushion = Cushion::default();
+    let sound: Vec<u8> = (0..TARGET as i16).flat_map(i16::to_le_bytes).collect();
+    cushion.recorded_bytes(&sound);
+    let mut played = [99; 7];
+    // The odd one can't be part of a sample.
+    assert_eq!(cushion.bytes_to_play(&mut played), 6);
+    assert_eq!(played, [0, 0, 1, 0, 2, 0, 99]);
+    assert_eq!(cushion.visits(), 2);
+}
+
+#[test]
 fn another_device_starts_from_nothing() {
     let cushion = Cushion::default();
     let mut recorder = Recorder(cushion.clone());

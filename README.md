@@ -8,8 +8,8 @@ Telegram calls in Rust: the protocol and media of tgcalls, without C or C++
 cargo install --path crates/tgcalls-rs
 ```
 
-To let it use this system's microphones and speakers (Linux, with PipeWire or PulseAudio), add
-`--features devices`.
+To let it use this system's microphones and speakers (Linux, with PipeWire or PulseAudio;
+Windows, not tried yet), add `--features devices`.
 
 ## Usage
 

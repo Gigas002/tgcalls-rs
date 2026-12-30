@@ -16,14 +16,13 @@ use pulseaudio::{AsPlaybackSource, Client, ClientError};
 use tgcalls_rs_app::SAMPLE_RATE;
 
 use super::System;
-use crate::cushion::Cushion;
+use crate::cushion::{Cushion, SAMPLE_LEN};
 use crate::device::{Device, Direction};
 use crate::{Error, Result};
 
 #[cfg(test)]
 mod tests;
 
-const SAMPLE_LEN: usize = size_of::<i16>();
 /// The samples of the pieces in which a device hands over what it recorded, or asks for more:
 /// 10 ms.
 const PIECE: u32 = SAMPLE_RATE / 100;
@@ -149,10 +148,7 @@ impl System for Pulse {
                 Direction::Record => {
                     let sink = {
                         let cushion = cushion.clone();
-                        move |bytes: &[u8]| {
-                            let (samples, _) = bytes.as_chunks::<SAMPLE_LEN>();
-                            cushion.recorded(samples.iter().copied().map(i16::from_le_bytes));
-                        }
+                        move |bytes: &[u8]| cushion.recorded_bytes(bytes)
                     };
                     let stream = client.create_record_stream(recording(id), sink);
                     let _stream = answer(stream).await?;
@@ -162,7 +158,7 @@ impl System for Pulse {
                 Direction::Play => {
                     let source = {
                         let cushion = cushion.clone();
-                        move |bytes: &mut [u8]| fill(&cushion, bytes)
+                        move |bytes: &mut [u8]| cushion.bytes_to_play(bytes)
                     };
                     let source = source.as_playback_source();
                     let stream = client.create_playback_stream(playing(id), source);
@@ -178,17 +174,6 @@ impl System for Pulse {
             Ok(never) => never,
         }
     }
-}
-
-/// Plays into what the server asked for. It takes whole samples only.
-fn fill(cushion: &Cushion, bytes: &mut [u8]) -> usize {
-    let (chunks, _) = bytes.as_chunks_mut::<SAMPLE_LEN>();
-    let mut samples = vec![0; chunks.len()];
-    cushion.to_play(&mut samples);
-    for (chunk, sample) in chunks.iter_mut().zip(&samples) {
-        *chunk = sample.to_le_bytes();
-    }
-    samples.len() * SAMPLE_LEN
 }
 
 /// Waits until the device doesn't come any more.

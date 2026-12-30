@@ -11,6 +11,8 @@ use tgcalls_rs_app::{FRAME_LEN, SAMPLE_RATE};
 #[cfg(test)]
 mod tests;
 
+/// The bytes of a sample: with its lowest byte first, as each system has it.
+pub(crate) const SAMPLE_LEN: usize = size_of::<i16>();
 const MILLISECOND: usize = SAMPLE_RATE as usize / 1000;
 /// How much sound is collected before any is handed on: a frame, and as much as a device is
 /// late with its next piece.
@@ -54,7 +56,32 @@ impl Cushion {
         inner.pull(samples);
     }
 
+    /// The device has recorded these samples.
+    pub(crate) fn recorded_bytes(&self, bytes: &[u8]) {
+        let (samples, _) = bytes.as_chunks::<SAMPLE_LEN>();
+        self.recorded(samples.iter().copied().map(i16::from_le_bytes));
+    }
+
+    /// Fills in the samples that the device plays next, and says how many bytes they are: an
+    /// odd one stays as it is.
+    pub(crate) fn bytes_to_play(&self, bytes: &mut [u8]) -> usize {
+        let (chunks, _) = bytes.as_chunks_mut::<SAMPLE_LEN>();
+        let mut samples = vec![0; chunks.len()];
+        self.to_play(&mut samples);
+        for (chunk, sample) in chunks.iter_mut().zip(&samples) {
+            *chunk = sample.to_le_bytes();
+        }
+        samples.len() * SAMPLE_LEN
+    }
+
     /// How often the device came: a number that stands still means it is gone.
+    #[cfg_attr(
+        not(target_os = "linux"),
+        allow(
+            dead_code,
+            reason = "only PulseAudio doesn't say that a device is gone"
+        )
+    )]
     pub(crate) fn visits(&self) -> u64 {
         self.inner().visits
     }

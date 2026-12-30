@@ -5,6 +5,8 @@ sound of its own doesn't need this crate: the app's ports `Microphone` and `Spea
 anything. The first page of its documentation ([`src/lib.rs`](src/lib.rs)) shows how to use it.
 
 - **Linux**: PulseAudio's protocol, which PipeWire speaks too, without a C library.
+- **Windows**, from Windows 10 version 1607 on: WASAPI. It has been compiled for Windows, but
+  not run there yet.
 - **Elsewhere**: compiles, and says `Error::Unsupported`.
 
 May depend on: `tgcalls-rs-app` ([crates/README.md](../README.md)).

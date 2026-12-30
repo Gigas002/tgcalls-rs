@@ -15,6 +15,10 @@
 //! # }
 //! ```
 
+#[cfg_attr(
+    not(any(target_os = "linux", windows)),
+    allow(dead_code, reason = "no device comes for sound there")
+)]
 mod cushion;
 mod device;
 mod error;

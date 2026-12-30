@@ -534,3 +534,17 @@ and 197; calls with the original tgcalls (8.0.0, 11.0.0 and 13.0.0, both roles) 
 ASN.1 library, while `dimpl` has `x509-cert` already); the certificate's bytes by hand.
 **Cost**: about 360 lines of ours that call ciphers, though none that implement one. 29 crates
 fewer to compile.
+
+## 2026-12-30 WASAPI for microphones and speakers on Windows
+
+**Decision**: `wasapi` 0.29, and `windows-core` 0.101 to open the apartment its objects live
+in, both only on Windows. **Why**: `wasapi` is a thin layer over Windows' own interface
+without `unsafe` on our side. It converts sound to 48 kHz mono itself, calls us when a device
+wants something, and has streams that follow the default device when the user chooses another
+one. Streams are marked as a call, so that Windows lowers other sound. **Alternatives**:
+`cpal` (follows the default device too, but doesn't mark a stream as a call; on Linux it links
+C, so it would be for Windows only as well); the `windows` crate alone (every call is `unsafe`,
+which this workspace forbids). **Cost**: it needs Windows 10
+version 1607; which default device a stream follows, the one for calls or the one for
+everything else, isn't documented; the apartment stays open for as long as the process.
+**Unknown**: it has only been compiled and linted for Windows, from Linux. Nobody has run it.

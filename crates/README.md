@@ -32,7 +32,7 @@ flowchart TD
 | ----- | ---------- | -------------- | ----------------------- |
 | `tgcalls-rs-core` | | | `serde_json` |
 | `tgcalls-rs-app` | `tgcalls-rs-core` | | |
-| `tgcalls-rs-devices` | `tgcalls-rs-app` | | `pulseaudio` |
+| `tgcalls-rs-devices` | `tgcalls-rs-app` | | `pulseaudio`, `wasapi`, `windows-core` |
 | `tgcalls-rs` | `tgcalls-rs-app`, `tgcalls-rs-devices` | | `clap`, `tracing-subscriber` |
 <!-- crates:end -->
 
@@ -44,7 +44,8 @@ flowchart TD
   it; every other library (`serde`, `thiserror`, `tracing` ...) is free to use by the rules
   of ARCHITECTURE.md §10. The restricted libraries:
   <!-- restricted:begin -->
-  `clap`, `crossterm`, `dirs`, `pulseaudio`, `ratatui`, `serde_json`, `toml`, `tracing-subscriber`
+  `clap`, `crossterm`, `dirs`, `pulseaudio`, `ratatui`, `serde_json`, `toml`, `tracing-subscriber`,
+  `wasapi`, `windows-core`
   <!-- restricted:end -->
   A project adds its own (a GUI toolkit, a database driver) to this list when it adopts
   them.

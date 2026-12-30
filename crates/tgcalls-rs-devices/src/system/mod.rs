@@ -11,9 +11,14 @@ mod pulse;
 #[cfg(target_os = "linux")]
 pub(crate) use pulse::Pulse as This;
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub(crate) use windows::Wasapi as This;
+
+#[cfg(not(any(target_os = "linux", windows)))]
 mod missing;
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 pub(crate) use missing::Missing as This;
 
 /// What a system has to be able to do.

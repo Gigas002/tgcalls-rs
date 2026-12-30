@@ -302,11 +302,3 @@ async fn a_device_that_comes_no_more_is_noticed() {
     assert!(lived >= Duration::from_secs(5), "{lived:?}");
     assert!(lived <= Duration::from_secs(5) + 2 * SILENCE, "{lived:?}");
 }
-
-#[test]
-fn an_odd_byte_isnt_filled() {
-    let cushion = Cushion::default();
-    let mut bytes = [1; 5];
-    assert_eq!(fill(&cushion, &mut bytes), 4);
-    assert_eq!(bytes, [0, 0, 0, 0, 1]);
-}

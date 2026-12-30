@@ -152,7 +152,8 @@ runs before a push.
 ### 4. Devices
 
 - [x] 4.1 `tgcalls-rs-devices`: microphone and speakers on Linux.
-- [ ] 4.2 Windows.
+- [x] 4.2 Windows, as far as it can be checked on Linux.
+- [ ] 4.3 Windows by hand: a call, a device that is unplugged, another default device.
 
 ### 5. Group voice chats
 
@@ -224,3 +225,4 @@ runs before a push.
 - [x] 4.1 (c823d14): by hand through two virtual devices of a PipeWire 1.6: 104 to 126 ms from
       mouth to ear; a speaker that is taken away; a sound server that is started again. That
       found the bursts of 5052cc3
+- [x] 4.2: compiled and linted for Windows, never run there

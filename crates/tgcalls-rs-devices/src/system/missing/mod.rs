@@ -6,7 +6,7 @@ use crate::device::{Device, Direction};
 use crate::{Error, Result};
 
 #[derive(Debug, Default)]
-pub(crate) struct Missing;
+pub(crate) struct Missing {}
 
 impl System for Missing {
     async fn devices(&self, _direction: Direction) -> Result<Vec<Device>> {
