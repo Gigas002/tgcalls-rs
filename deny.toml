@@ -33,6 +33,17 @@ ignore = true
 multiple-versions = "warn"
 wildcards = "deny"
 allow-wildcard-paths = true
+# Nothing is written in C (docs/DECISIONS.md, "Our own choice of WebRTC's cryptography"): not
+# what is linked, nor what compiles or looks for it.
+deny = [
+    { crate = "aws-lc-sys", reason = "a library in C" },
+    { crate = "bindgen", reason = "reads the headers of libraries in C" },
+    { crate = "cc", reason = "compiles C" },
+    { crate = "cmake", reason = "compiles C" },
+    { crate = "openssl-sys", reason = "a library in C" },
+    { crate = "pkg-config", reason = "looks for libraries in C" },
+    { crate = "ring", reason = "a library in C and assembly" },
+]
 
 [sources]
 unknown-registry = "deny"

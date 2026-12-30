@@ -381,6 +381,7 @@ fn peer() -> Rtc {
     Rtc::builder()
         .clear_codecs()
         .enable_opus(true, false)
+        .set_crypto_provider(Arc::new(handshake::crypto()))
         .build(Instant::now())
 }
 

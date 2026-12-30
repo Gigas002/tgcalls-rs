@@ -8,7 +8,9 @@ use std::time::{Duration, Instant};
 use str0m::crypto::dtls::{
     DtlsCert, DtlsImplError, DtlsInstance, DtlsOutput, DtlsProvider, DtlsVersion, ProtocolVersion,
 };
-use str0m::crypto::{CryptoError, CryptoProvider, from_feature_flags};
+use str0m::crypto::{CryptoError, CryptoProvider};
+
+use super::crypto;
 
 #[cfg(test)]
 mod tests;
@@ -18,12 +20,9 @@ const RESEND_AFTER: Duration = Duration::from_millis(100);
 /// How often it is: the last time after about 25 s, when the call has failed.
 const RESENDS: usize = 8;
 
-/// `str0m`'s cryptography with this handshake.
+/// The cryptography of WebRTC with this handshake.
 pub(super) fn crypto() -> CryptoProvider {
-    CryptoProvider {
-        dtls_provider: &Patient,
-        ..from_feature_flags()
-    }
+    crypto::with(&Patient)
 }
 
 #[derive(Debug)]
@@ -31,7 +30,7 @@ struct Patient;
 
 impl DtlsProvider for Patient {
     fn generate_certificate(&self) -> Option<DtlsCert> {
-        from_feature_flags().dtls_provider.generate_certificate()
+        crypto::certificate()
     }
 
     fn new_dtls(

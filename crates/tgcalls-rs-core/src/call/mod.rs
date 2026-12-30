@@ -5,6 +5,7 @@
 //! each, call [`Call::poll`] until it returns [`Output::Timeout`].
 
 mod connection;
+mod crypto;
 mod handshake;
 mod negotiation;
 mod paths;

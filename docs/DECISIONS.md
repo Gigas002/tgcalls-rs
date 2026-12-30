@@ -326,6 +326,9 @@ minor version changes.
 
 ## 2026-12-30 str0m for WebRTC
 
+Its feature `rust-crypto` is off again, since it isn't without C:
+[our own choice of cryptography](#2026-12-30-our-own-choice-of-webrtcs-cryptography).
+
 **Decision**: `str0m` 0.26 with only its `rust-crypto` feature, in RTP mode, under our own
 `Call`. **Why**: version 11.0.0 of the protocol is WebRTC, and `str0m` does all of it (ICE,
 DTLS, SRTP, SDP, data channels) without IO and, with that feature, without C. In RTP mode it
@@ -504,3 +507,30 @@ device that is unplugged, and a sound server that is started again, are survived
 devices without a server (a desktop's server holds them). **Cost**: `unsafe` in two places; each connection is a thread,
 which we end ourselves, for the crate leaves it waiting; it says nothing when the server ends a
 stream, so we look every 2 s whether sound still moves; it clears 1 MiB for each piece it reads.
+
+## 2026-12-30 Our own choice of WebRTC's cryptography
+
+**Decision**: `call/crypto` supplies `str0m` with its ciphers, hashes and certificates, from
+RustCrypto (`aes`, `aes-gcm`, `ctr`, `hmac`, `sha1`, `sha2`, `p256`, `x509-cert`); `str0m`'s
+feature `rust-crypto` is off, and `deny.toml` bans what links or compiles C. **Why**: that
+feature makes its certificates with `rcgen`, which brings `aws-lc-rs` along, a library in C;
+and `dimpl` prefers it for the handshake as soon as it is there. So everything needed a C
+compiler, for every system it was built for, against the rule that C is only in features that
+are off by default. `aws-lc` is a good library, and an optional feature with it would fit into
+`call/crypto`; it isn't there because it wins nothing for a call:
+
+| | with `aws-lc` | RustCrypto |
+| --- | --- | --- |
+| AES-128-GCM, 80 / 160 / 1200 bytes | 99 / 112 / 308 ns | 81 / 107 / 350 ns |
+| connected after (median of 20 calls on one device) | 37.5 ms | 14 ms |
+| CPU time of a 10 s call, both sides (median of 4) | 560 ms | 549 ms |
+| the program | 8.6 MB | 9.2 MB |
+
+The certificate is as WebRTC's (P-256, `CN=WebRTC`), but valid from 2000 to 2050: the core has
+no clock, and peers look only at the fingerprint. The ciphers write into the packet's buffer
+instead of allocating, and are tested with the examples of RFC 2202, 3711 and 7714 and FIPS 180
+and 197; calls with the original tgcalls (8.0.0, 11.0.0 and 13.0.0, both roles) work as before.
+**Alternatives**: `aws-lc-rs` or `ring` (C and assembly); `rcgen` with our own signer (a second
+ASN.1 library, while `dimpl` has `x509-cert` already); the certificate's bytes by hand.
+**Cost**: about 360 lines of ours that call ciphers, though none that implement one. 29 crates
+fewer to compile.

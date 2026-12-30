@@ -1,9 +1,13 @@
+use std::sync::Arc;
 use std::time::Instant;
 
 use super::*;
+use crate::call::handshake;
 
 fn rtc() -> Rtc {
-    Rtc::new(Instant::now())
+    Rtc::builder()
+        .set_crypto_provider(Arc::new(handshake::crypto()))
+        .build(Instant::now())
 }
 
 fn candidate(n: usize) -> Message {

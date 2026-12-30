@@ -1,6 +1,8 @@
+use std::sync::Arc;
 use std::time::Instant;
 
 use super::*;
+use crate::call::handshake;
 use say::{FeedbackType, RtpExtension, SsrcGroup};
 
 struct Side {
@@ -14,6 +16,7 @@ impl Side {
             .clear_codecs()
             .enable_opus(true, false)
             .set_rtp_mode(true)
+            .set_crypto_provider(Arc::new(handshake::crypto()))
             .build(Instant::now());
         let channels = Channels::new(role, &mut rtc);
         Self { rtc, channels }

@@ -10,8 +10,10 @@ use str0m::crypto::dtls::{
 };
 use str0m::crypto::{
     AeadAes128GcmCipher, CryptoError, CryptoProvider, SrtpProvider, SupportedAeadAes128Gcm,
-    SupportedAeadAes256Gcm, SupportedAes128CmSha1_80, from_feature_flags,
+    SupportedAeadAes256Gcm, SupportedAes128CmSha1_80,
 };
+
+use crate::call::crypto::{self, Srtp};
 
 #[cfg(test)]
 mod tests;
@@ -32,9 +34,8 @@ const MAX_WAITING: usize = 256;
 /// Only for a WebRTC all of whose packets are encrypted afterwards.
 pub(super) fn crypto() -> CryptoProvider {
     CryptoProvider {
-        dtls_provider: &Bare,
         srtp_provider: &Bare,
-        ..from_feature_flags()
+        ..crypto::with(&Bare)
     }
 }
 
@@ -44,7 +45,7 @@ struct Bare;
 impl DtlsProvider for Bare {
     fn generate_certificate(&self) -> Option<DtlsCert> {
         // The peer is told of one, and doesn't ask for it.
-        from_feature_flags().dtls_provider.generate_certificate()
+        crypto::certificate()
     }
 
     fn new_dtls(
@@ -156,7 +157,7 @@ impl DtlsInstance for NoHandshake {
 
 impl SrtpProvider for Bare {
     fn aes_128_cm_sha1_80(&self) -> &'static dyn SupportedAes128CmSha1_80 {
-        from_feature_flags().srtp_provider.aes_128_cm_sha1_80()
+        Srtp.aes_128_cm_sha1_80()
     }
 
     fn aead_aes_128_gcm(&self) -> &'static dyn SupportedAeadAes128Gcm {
@@ -164,17 +165,15 @@ impl SrtpProvider for Bare {
     }
 
     fn aead_aes_256_gcm(&self) -> &'static dyn SupportedAeadAes256Gcm {
-        from_feature_flags().srtp_provider.aead_aes_256_gcm()
+        Srtp.aead_aes_256_gcm()
     }
 
     fn srtp_aes_128_ecb_round(&self, key: &[u8], input: &[u8], output: &mut [u8]) {
-        let provider = from_feature_flags().srtp_provider;
-        provider.srtp_aes_128_ecb_round(key, input, output);
+        Srtp.srtp_aes_128_ecb_round(key, input, output);
     }
 
     fn srtp_aes_256_ecb_round(&self, key: &[u8], input: &[u8], output: &mut [u8]) {
-        let provider = from_feature_flags().srtp_provider;
-        provider.srtp_aes_256_ecb_round(key, input, output);
+        Srtp.srtp_aes_256_ecb_round(key, input, output);
     }
 }
 
