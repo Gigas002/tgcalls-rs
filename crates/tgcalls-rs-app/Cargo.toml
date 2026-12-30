@@ -1,0 +1,18 @@
+[package]
+name = "tgcalls-rs-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "tgcalls-rs's use cases, shared by every frontend"
+keywords.workspace = true
+repository.workspace = true
+
+[dependencies]
+tgcalls-rs-core.workspace = true
+
+[features]
+default = []
+extra = ["tgcalls-rs-core/extra"]
+
+[lints]
+workspace = true

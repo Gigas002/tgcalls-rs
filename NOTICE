@@ -1,0 +1,9 @@
+tgcalls-rs is licensed under the GNU Affero General Public License, version 3 only
+(see LICENSE).
+
+Its protocols and behaviour follow tgcalls (https://github.com/TelegramMessenger/tgcalls),
+Copyright (c) 2020 The Telegram Calls Library Authors, which is licensed under the GNU
+Lesser General Public License, version 3. tgcalls-rs was written in Rust after reading that
+source, so parts of it may count as derived from tgcalls; those parts are used under the GNU
+General Public License, version 3, as section 2(b) of the Lesser License allows, and are
+combined with the rest under section 13 of the General Public License.
