@@ -1,9 +1,9 @@
 //! The jitter buffer: turns packets that arrive unevenly, out of order or not at all into an
 //! even stream of sound, as late as the network makes necessary and no later.
 //!
-//! The buffer learns how unevenly packets arrive ([`delay`]) and keeps about that much sound
+//! The buffer learns how unevenly packets arrive (`delay`) and keeps about that much sound
 //! waiting. Too much of it is played slightly faster, too little slightly slower, without
-//! changing the pitch ([`stretch`]). A missing packet is rebuilt from the next one if that is
+//! changing the pitch (`stretch`). A missing packet is rebuilt from the next one if that is
 //! here, and made up otherwise; while packets keep getting lost, one more is kept waiting so
 //! that it is here.
 
