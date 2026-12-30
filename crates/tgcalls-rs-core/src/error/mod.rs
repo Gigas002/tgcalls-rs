@@ -59,6 +59,12 @@ pub enum Error {
         /// What went wrong.
         reason: String,
     },
+    /// An address isn't one a peer could reach.
+    #[error("no peer can reach {address}")]
+    Address {
+        /// The address.
+        address: std::net::SocketAddr,
+    },
 }
 
 /// The crate's result type.

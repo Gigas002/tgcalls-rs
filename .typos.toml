@@ -1,6 +1,7 @@
 [default.extend-words]
 flate = "flate"
 grammers = "grammers"
+numer = "numer"
 ratatui = "ratatui"
 rto = "rto"
 [files]

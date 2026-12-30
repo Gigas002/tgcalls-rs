@@ -5,6 +5,7 @@
 //! something real.
 
 pub mod audio;
+pub mod call;
 pub mod counter;
 mod error;
 pub mod greeting;
@@ -12,6 +13,7 @@ pub mod key;
 pub mod packet;
 pub mod signaling;
 
+pub use call::Call;
 pub use counter::Counter;
 pub use error::{Error, Result};
 #[cfg(feature = "extra")]

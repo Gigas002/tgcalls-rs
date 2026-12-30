@@ -1,0 +1,631 @@
+use std::collections::BTreeMap;
+
+use super::*;
+use crate::audio::signals;
+use crate::key::KEY_LEN;
+
+const FRAME: Duration = Duration::from_millis(20);
+const SECOND: Duration = Duration::from_secs(1);
+
+/// One device of a call, and what its user sees.
+struct Side {
+    call: Call,
+    address: SocketAddr,
+    timeout: Instant,
+    events: Vec<Event>,
+    /// The loudest sample of each of the last frames, over a syllable.
+    levels: VecDeque<i16>,
+    recorded: usize,
+    /// When its user heard something first.
+    heard: Option<Instant>,
+}
+
+impl Side {
+    fn new(role: Role, now: Instant) -> Self {
+        let call = Call::new(&key(role), now).unwrap();
+        let last = match role {
+            Role::Caller => 1,
+            Role::Callee => 2,
+        };
+        Self {
+            call,
+            address: SocketAddr::from(([10, 0, 0, last], 4000)),
+            timeout: now,
+            events: Vec::new(),
+            levels: VecDeque::new(),
+            recorded: 0,
+            heard: None,
+        }
+    }
+
+    fn record(&mut self) -> Vec<i16> {
+        let from = self.recorded;
+        self.recorded += FRAME_LEN;
+        (from..self.recorded).map(signals::voice).collect()
+    }
+
+    fn listen(&mut self, now: Instant) {
+        let heard = self.call.receive_audio().map(i16::saturating_abs);
+        let level = heard.into_iter().max().unwrap();
+        self.levels.push_back(level);
+        if self.levels.len() > 13 {
+            self.levels.pop_front();
+        }
+        if level > 1000 {
+            self.heard.get_or_insert(now);
+        }
+    }
+
+    fn level(&self) -> i16 {
+        self.levels.iter().copied().max().unwrap_or(0)
+    }
+
+    fn states(&self) -> Vec<State> {
+        let state = |event: &Event| match event {
+            Event::State(state) => Some(*state),
+            Event::PeerMedia(_) => None,
+        };
+        self.events.iter().filter_map(state).collect()
+    }
+
+    fn peer_media(&self) -> Option<MediaState> {
+        let media = |event: &Event| match event {
+            Event::PeerMedia(media) => Some(*media),
+            Event::State(_) => None,
+        };
+        self.events.iter().rev().find_map(media)
+    }
+}
+
+fn key(role: Role) -> CallKey {
+    CallKey::new(&[7; KEY_LEN], role).unwrap()
+}
+
+enum Mail {
+    Signaling(Vec<u8>),
+    Packet(Packet),
+}
+
+/// Two calls and the network between them, in a time of its own.
+struct World {
+    now: Instant,
+    sides: [Side; 2],
+    /// What is on the way: when it arrives and in which order it was sent, to whom.
+    mail: BTreeMap<(Instant, u64), (usize, Mail)>,
+    sent: u64,
+    next_frame: Instant,
+    delay: Duration,
+    signaling_delay: Duration,
+    /// How many packets in a hundred get lost.
+    loss: u64,
+    cut: bool,
+    random: u64,
+    inputs: usize,
+}
+
+impl World {
+    /// Two calls that don't know their addresses yet.
+    fn new() -> Self {
+        let now = Instant::now();
+        let mut world = Self {
+            now,
+            sides: [Side::new(Role::Caller, now), Side::new(Role::Callee, now)],
+            mail: BTreeMap::new(),
+            sent: 0,
+            next_frame: now,
+            delay: Duration::from_millis(30),
+            signaling_delay: Duration::from_millis(100),
+            loss: 0,
+            cut: false,
+            random: 0x9e37_79b9_7f4a_7c15,
+            inputs: 0,
+        };
+        world.collect(0);
+        world.collect(1);
+        world
+    }
+
+    /// Two calls that do.
+    fn with_hosts() -> Self {
+        let mut world = Self::new();
+        world.add_host(0);
+        world.add_host(1);
+        world
+    }
+
+    fn add_host(&mut self, side: usize) {
+        let address = self.sides[side].address;
+        self.sides[side].call.add_host(self.now, address).unwrap();
+        self.collect(side);
+    }
+
+    /// Gives a side another address in place of the one it had.
+    fn move_host(&mut self, side: usize, address: SocketAddr) {
+        let old = std::mem::replace(&mut self.sides[side].address, address);
+        self.sides[side].call.remove_host(old);
+        self.add_host(side);
+    }
+
+    fn lost(&mut self) -> bool {
+        self.random ^= self.random << 13;
+        self.random ^= self.random >> 7;
+        self.random ^= self.random << 17;
+        self.cut || self.random % 100 < self.loss
+    }
+
+    /// Takes everything a side has to say.
+    fn collect(&mut self, side: usize) {
+        self.inputs += 1;
+        loop {
+            let (at, mail) = match self.sides[side].call.poll(self.now) {
+                Output::Timeout(at) => {
+                    self.sides[side].timeout = at;
+                    return;
+                }
+                Output::Event(event) => {
+                    self.sides[side].events.push(event);
+                    continue;
+                }
+                Output::Signaling(data) => (self.signaling_delay, Mail::Signaling(data)),
+                Output::Packet(packet) => {
+                    let from = self.sides[side].address;
+                    let to = self.sides[1 - side].address;
+                    if self.lost() || (packet.source, packet.destination) != (from, to) {
+                        continue;
+                    }
+                    (self.delay, Mail::Packet(packet))
+                }
+            };
+            self.sent += 1;
+            self.mail
+                .insert((self.now + at, self.sent), (1 - side, mail));
+        }
+    }
+
+    fn run(&mut self, time: Duration) {
+        let end = self.now + time;
+        loop {
+            let timeouts = self.sides.iter().map(|side| side.timeout);
+            let arrival = self.mail.keys().next().map(|(at, _)| *at);
+            let next = timeouts
+                .chain(arrival)
+                .chain([self.next_frame])
+                .min()
+                .unwrap();
+            if next > end {
+                self.now = end;
+                return;
+            }
+            self.now = self.now.max(next);
+            self.step();
+        }
+    }
+
+    fn step(&mut self) {
+        let now = self.now;
+        while let Some(entry) = self.mail.first_entry() {
+            if entry.key().0 > now {
+                break;
+            }
+            let (to, mail) = entry.remove();
+            match mail {
+                Mail::Signaling(data) => self.sides[to].call.receive_signaling(now, &data),
+                Mail::Packet(packet) => self.sides[to].call.receive_packet(now, &packet),
+            }
+            self.collect(to);
+        }
+        for side in 0..2 {
+            if self.sides[side].timeout <= now {
+                self.sides[side].call.handle_timeout(now);
+                self.collect(side);
+            }
+        }
+        if self.next_frame <= now {
+            self.next_frame += FRAME;
+            for side in 0..2 {
+                let frame = self.sides[side].record();
+                self.sides[side].call.send_audio(now, &frame).unwrap();
+                self.collect(side);
+                self.sides[side].listen(now);
+            }
+        }
+    }
+
+    fn levels(&self) -> [i16; 2] {
+        [self.sides[0].level(), self.sides[1].level()]
+    }
+
+    fn both_hear(&self) -> bool {
+        self.levels().iter().all(|level| *level > 5000)
+    }
+
+    fn states(&self) -> [Vec<State>; 2] {
+        [self.sides[0].states(), self.sides[1].states()]
+    }
+}
+
+#[test]
+fn two_peers_hear_each_other() {
+    let mut world = World::with_hosts();
+    assert_eq!(world.sides[0].call.state(), State::Connecting);
+    world.run(SECOND * 5);
+    assert!(world.both_hear(), "{:?}", world.levels());
+    assert_eq!(world.states(), [[State::Connected], [State::Connected]]);
+    for side in &world.sides {
+        let stats = side.call.hearing_stats();
+        assert!(stats.played > 150, "{stats:?}");
+        assert_eq!((stats.recovered, stats.late), (0, 0), "{stats:?}");
+    }
+}
+
+#[test]
+fn a_call_waits_and_does_not_spin() {
+    let mut world = World::with_hosts();
+    world.run(SECOND * 5);
+    world.inputs = 0;
+    world.run(SECOND * 10);
+    // 500 frames each way are recorded and received; the rest is reports and checks.
+    assert!(world.inputs < 4000, "{}", world.inputs);
+}
+
+#[test]
+fn sound_survives_a_bad_network() {
+    let mut world = World::with_hosts();
+    world.loss = 10;
+    world.delay = Duration::from_millis(200);
+    world.run(SECOND * 20);
+    assert_eq!(world.states(), [[State::Connected], [State::Connected]]);
+    for side in &world.sides {
+        let stats = side.call.hearing_stats();
+        let whole = stats.played + stats.recovered;
+        assert!(whole > 800 && stats.recovered > 20, "{stats:?}");
+        assert!(stats.concealed < whole / 10, "{stats:?}");
+    }
+}
+
+#[test]
+fn addresses_found_late_are_announced() {
+    let mut world = World::new();
+    world.run(SECOND * 2);
+    assert_eq!(world.states(), [[], []]);
+    world.add_host(1);
+    world.run(SECOND);
+    world.add_host(0);
+    let start = world.now;
+    world.run(SECOND * 2);
+    assert!(world.both_hear(), "{:?}", world.levels());
+    // Nothing that was said before the connection holds up what is said now.
+    for side in &world.sides {
+        let wait = side.heard.unwrap() - start;
+        assert!(wait < Duration::from_millis(700), "{wait:?}");
+    }
+}
+
+#[test]
+fn a_muted_peer_sends_silence_and_says_so() {
+    let mut world = World::with_hosts();
+    world.run(SECOND * 4);
+    assert_eq!(world.sides[1].peer_media(), Some(MediaState::default()));
+    world.sides[0].call.set_muted(true);
+    world.collect(0);
+    world.run(SECOND * 6);
+    let [callee, caller] = world.levels();
+    assert!(caller < 100 && callee > 5000, "{:?}", world.levels());
+    assert!(world.sides[1].peer_media().unwrap().muted);
+    assert_eq!(world.states(), [[State::Connected], [State::Connected]]);
+    world.sides[0].call.set_muted(false);
+    world.collect(0);
+    world.run(SECOND);
+    assert!(world.both_hear());
+    assert!(!world.sides[1].peer_media().unwrap().muted);
+}
+
+#[test]
+fn a_call_recovers_from_an_outage() {
+    let mut world = World::with_hosts();
+    world.run(SECOND * 5);
+    world.cut = true;
+    world.run(SECOND * 12);
+    let lost = [State::Connected, State::Reconnecting];
+    assert_eq!(world.states(), [lost, lost]);
+    world.cut = false;
+    world.run(SECOND * 8);
+    let back = [State::Connected, State::Reconnecting, State::Connected];
+    assert_eq!(world.states(), [back, back]);
+    assert!(world.both_hear(), "{:?}", world.levels());
+}
+
+#[test]
+fn a_call_goes_on_in_another_network() {
+    for side in [0, 1] {
+        let mut world = World::with_hosts();
+        world.run(SECOND * 5);
+        world.move_host(side, SocketAddr::from(([10, 0, 1, 2], 5000)));
+        world.run(SECOND);
+        assert!(world.both_hear(), "{side}: {:?}", world.levels());
+        world.run(SECOND * 10);
+        // Too short to bother the user with.
+        assert_eq!(world.states(), [[State::Connected], [State::Connected]]);
+    }
+}
+
+#[test]
+fn a_call_goes_on_after_a_while_without_a_network() {
+    let mut world = World::with_hosts();
+    world.run(SECOND * 5);
+    let nowhere = SocketAddr::from(([0, 0, 0, 0], 0));
+    let old = std::mem::replace(&mut world.sides[1].address, nowhere);
+    world.sides[1].call.remove_host(old);
+    world.collect(1);
+    world.run(SECOND * 10);
+    let lost = [State::Connected, State::Reconnecting];
+    assert_eq!(world.states(), [lost, lost]);
+    world.move_host(1, SocketAddr::from(([10, 0, 1, 2], 5000)));
+    world.run(SECOND * 2);
+    assert!(world.both_hear(), "{:?}", world.levels());
+}
+
+/// An old address that nobody took back: the peer has to find out by itself.
+#[test]
+fn a_dead_address_is_given_up() {
+    let mut world = World::with_hosts();
+    world.run(SECOND * 5);
+    world.sides[1].address = SocketAddr::from(([10, 0, 1, 2], 5000));
+    world.add_host(1);
+    world.run(SECOND * 7);
+    assert!(world.both_hear(), "{:?}", world.levels());
+}
+
+#[test]
+fn a_lost_call_fails_and_stays_quiet() {
+    let mut world = World::with_hosts();
+    world.run(SECOND * 5);
+    world.cut = true;
+    world.run(SECOND * 30);
+    let expected = [State::Connected, State::Reconnecting, State::Failed];
+    assert_eq!(world.states(), [expected, expected]);
+}
+
+#[test]
+fn a_call_nobody_answers_fails() {
+    let mut world = World::with_hosts();
+    world.cut = true;
+    world.run(SECOND * 25);
+    assert_eq!(world.states(), [[State::Failed], [State::Failed]]);
+}
+
+#[test]
+fn packets_of_strangers_change_nothing() {
+    let mut world = World::with_hosts();
+    world.run(SECOND * 5);
+    let address = world.sides[0].address;
+    let peer = world.sides[1].address;
+    let stranger = SocketAddr::from(([10, 0, 0, 66], 6666));
+    let mut contents: Vec<Vec<u8>> = (0..=255_u8).map(|first| vec![first; 60]).collect();
+    contents.extend([vec![], vec![0x80], vec![0; 1500], vec![22, 254, 253]]);
+    for data in contents {
+        for source in [peer, stranger] {
+            let packet = Packet {
+                source,
+                destination: address,
+                data: data.clone(),
+            };
+            world.sides[0].call.receive_packet(world.now, &packet);
+            world.collect(0);
+        }
+        world.sides[0].call.receive_signaling(world.now, &data);
+        world.collect(0);
+    }
+    world.run(SECOND * 5);
+    assert_eq!(world.states(), [[State::Connected], [State::Connected]]);
+    assert!(world.both_hear());
+}
+
+/// A peer that says what a test wants, and a call that listens.
+struct Script {
+    now: Instant,
+    call: Call,
+    link: SignalingLink,
+}
+
+impl Script {
+    fn new(role: Role) -> Self {
+        let now = Instant::now();
+        Self {
+            now,
+            call: Call::new(&key(role), now).unwrap(),
+            link: SignalingLink::new(&key(role.peer()), now).unwrap(),
+        }
+    }
+
+    /// Sends a message and returns what the call has to say.
+    fn say(&mut self, message: &Message) -> Vec<Message> {
+        self.link.send(self.now, message).unwrap();
+        self.exchange()
+    }
+
+    fn exchange(&mut self) -> Vec<Message> {
+        let mut quiet = false;
+        while !quiet {
+            quiet = true;
+            while let Some(data) = self.link.poll_packet() {
+                self.call.receive_signaling(self.now, &data);
+                quiet = false;
+            }
+            loop {
+                match self.call.poll(self.now) {
+                    Output::Timeout(_) => break,
+                    Output::Signaling(data) => {
+                        self.link.receive(self.now, &data);
+                        quiet = false;
+                    }
+                    Output::Packet(_) | Output::Event(_) => {}
+                }
+            }
+        }
+        std::iter::from_fn(|| self.link.poll_message()).collect()
+    }
+}
+
+/// A peer's side of the negotiation.
+fn peer() -> Rtc {
+    Rtc::builder()
+        .clear_codecs()
+        .enable_opus(true, false)
+        .build(Instant::now())
+}
+
+fn offer_of(peer: &mut Rtc) -> (String, SdpPendingOffer) {
+    let mut changes = peer.sdp_api();
+    changes.add_media(MediaKind::Audio, Direction::SendRecv, None, None, None);
+    let (offer, pending) = changes.apply().unwrap();
+    (offer.to_sdp_string(), pending)
+}
+
+fn answer_in(messages: &[Message]) -> Option<SdpAnswer> {
+    messages.iter().find_map(|message| match message {
+        Message::Answer { sdp } => Some(SdpAnswer::from_sdp_string(sdp).unwrap()),
+        _ => None,
+    })
+}
+
+#[test]
+fn the_caller_offers_and_the_callee_waits() {
+    let mut script = Script::new(Role::Caller);
+    let said = script.exchange();
+    let [Message::Offer { sdp }] = &said[..] else {
+        panic!("{said:?}");
+    };
+    assert!(sdp.contains("m=audio ") && sdp.contains("m=application "));
+    assert!(sdp.contains("opus/48000/2") && sdp.contains("a=setup:actpass"));
+    assert_eq!(Script::new(Role::Callee).exchange(), []);
+}
+
+#[test]
+fn addresses_are_told_after_the_description() {
+    let mut script = Script::new(Role::Callee);
+    let host = SocketAddr::from(([10, 0, 0, 2], 4000));
+    script.call.add_host(script.now, host).unwrap();
+    script.call.add_host(script.now, host).unwrap();
+    assert_eq!(script.exchange(), []);
+    let (sdp, _) = offer_of(&mut peer());
+    let said = script.say(&Message::Offer { sdp });
+    let [
+        Message::Answer { sdp: answer },
+        Message::Candidate { sdp, mid, mline },
+    ] = &said[..]
+    else {
+        panic!("{said:?}");
+    };
+    assert!(!answer.contains("a=candidate"));
+    assert!(sdp.starts_with("candidate:") && sdp.contains(" 10.0.0.2 4000 typ host"));
+    assert_eq!(
+        (Some(mid.as_str()), *mline),
+        (sdp::attribute(answer, "mid"), 0)
+    );
+}
+
+#[test]
+fn of_two_offers_at_once_the_caller_gives_way() {
+    let mut script = Script::new(Role::Caller);
+    assert!(matches!(script.exchange()[..], [Message::Offer { .. }]));
+    let mut peer = peer();
+    let (sdp, pending) = offer_of(&mut peer);
+    let said = script.say(&Message::Offer { sdp });
+    peer.sdp_api()
+        .accept_answer(pending, answer_in(&said).unwrap())
+        .unwrap();
+    // What it wanted itself comes after that.
+    let Some(Message::Offer { sdp }) = said.last() else {
+        panic!("{said:?}");
+    };
+    assert!(sdp.contains("m=application "));
+}
+
+#[test]
+fn a_callee_keeps_its_offer() {
+    let mut script = Script::new(Role::Callee);
+    let mut peer = peer();
+    let (sdp, pending) = offer_of(&mut peer);
+    let answer = answer_in(&script.say(&Message::Offer { sdp })).unwrap();
+    peer.sdp_api().accept_answer(pending, answer).unwrap();
+    script.call.want_offer(Restart::Yes);
+    assert!(matches!(script.exchange()[..], [Message::Offer { .. }]));
+    let (sdp, _) = offer_of(&mut peer);
+    assert_eq!(script.say(&Message::Offer { sdp }), []);
+}
+
+/// Older versions of tgcalls send their sound in a section of its own instead of the offered
+/// one.
+#[test]
+fn a_second_stream_of_the_peer_is_accepted() {
+    let mut script = Script::new(Role::Callee);
+    let mut peer = peer();
+    for sections in [1, 2] {
+        let (sdp, pending) = offer_of(&mut peer);
+        let answer = answer_in(&script.say(&Message::Offer { sdp })).unwrap();
+        let accepted = answer.to_sdp_string().matches("a=sendrecv").count();
+        assert_eq!(accepted, sections);
+        peer.sdp_api().accept_answer(pending, answer).unwrap();
+    }
+}
+
+#[test]
+fn descriptions_that_make_no_sense_are_ignored() {
+    let sdp = |text: &str| text.to_owned();
+    for text in ["", "v=0", "v=0\r\na=candidate:", "\0\0", "m=audio 9 x 0"] {
+        let mut script = Script::new(Role::Callee);
+        assert_eq!(script.say(&Message::Offer { sdp: sdp(text) }), []);
+        assert_eq!(script.say(&Message::Answer { sdp: sdp(text) }), []);
+        // The call goes on.
+        let (sdp, _) = offer_of(&mut peer());
+        assert!(answer_in(&script.say(&Message::Offer { sdp })).is_some());
+    }
+}
+
+#[test]
+fn addresses_of_the_peer_are_kept_up_to_a_limit() {
+    let mut script = Script::new(Role::Callee);
+    for n in 0..200 {
+        script.say(&Message::Candidate {
+            sdp: format!("candidate:{n} 1 udp 2130706431 10.0.0.1 {} typ host", n + 1),
+            mid: "0".into(),
+            mline: 0,
+        });
+    }
+    assert_eq!(script.call.held_candidates.len(), MAX_HELD_CANDIDATES);
+}
+
+#[test]
+fn an_address_nobody_can_reach_is_refused() {
+    let now = Instant::now();
+    let mut call = Call::new(&key(Role::Caller), now).unwrap();
+    let address = SocketAddr::from(([0, 0, 0, 0], 4000));
+    let refused = call.add_host(now, address);
+    assert!(matches!(refused, Err(Error::Address { address: a }) if a == address));
+}
+
+#[test]
+fn debug_output_has_no_secrets() {
+    let call = Call::new(&key(Role::Caller), Instant::now()).unwrap();
+    let text = format!("{call:?}");
+    assert!(text.starts_with("Call { role: Caller, state: Connecting"));
+    assert!(!text.contains("ufrag") && !text.contains("pwd"));
+}
+
+#[test]
+fn a_connection_takes_no_longer_than_it_has_to() {
+    // Which of the peers' first packets come too early depends on the moment.
+    for wait in 0..8 {
+        let mut world = World::new();
+        world.add_host(1);
+        world.run(SECOND * 3 + Duration::from_millis(wait * 17));
+        world.add_host(0);
+        let start = world.now;
+        world.run(SECOND);
+        for side in &world.sides {
+            let took = side.heard.unwrap() - start;
+            assert!(took < Duration::from_millis(700), "{wait}: {took:?}");
+        }
+    }
+}

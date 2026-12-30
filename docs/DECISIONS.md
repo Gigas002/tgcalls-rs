@@ -321,3 +321,19 @@ encoder is as good (mean spectral distance to the original at 32 kb/s 2.67 dB, l
 build script needs a C compiler); libopus (C). **Cost**: it uses `unsafe` for its SIMD, in its
 own code only; it is young (August 2026), so the comparison above should be repeated when its
 minor version changes.
+
+## 2026-12-30 str0m for WebRTC
+
+**Decision**: `str0m` 0.26 with only its `rust-crypto` feature, in RTP mode, under our own
+`Call`. **Why**: version 11.0.0 of the protocol is WebRTC, and `str0m` does all of it (ICE,
+DTLS, SRTP, SDP, data channels) without IO and, with that feature, without C. In RTP mode it
+hands over packets as they come: its frame mode holds sound back after a loss, which is the
+jitter buffer's to decide. Four things are handled around it: sound is written only while
+there is a connection, since `str0m` would queue it and everything after it would be late;
+handshake packets that come before there is a way to answer are kept, since `str0m` drops
+them and the peer repeats them only after seconds; a connection counts by what comes over the
+path in use, since `str0m` holds on to a dead one for 20 s and more; and loss is reported
+every second instead of every five. **Alternatives**: `webrtc-rs` (does its own IO, far more
+code); our own ICE, DTLS and SRTP (thousands of lines where mistakes are vulnerabilities);
+libwebrtc (C++). **Cost**: 66 more crates to compile, among them an older major of the RustCrypto ones and
+`sctp-proto` 0.10 beside our 0.11.
