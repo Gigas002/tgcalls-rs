@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn the_report_has_a_line_for_everything() {
     let mut side = Experience {
-        syllables: 9,
+        syllables: Some(9),
         delay: Some(Duration::from_micros(61_900)),
         ..Experience::default()
     };
@@ -32,8 +32,6 @@ caller rebuilt: 5 packets
 caller came too late: 0 packets
 caller made up: 60 ms
 caller sent: 260 packets, 30000 bytes
-callee heard: 0 syllables
-callee mouth to ear: unknown
 callee played: 0 packets
 callee rebuilt: 0 packets
 callee came too late: 0 packets

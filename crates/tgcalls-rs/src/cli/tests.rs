@@ -7,7 +7,7 @@ fn call(args: &[&str]) -> Result<CallArgs, clap::Error> {
     let args = ["tgcalls-rs", "call"].iter().chain(args);
     match Cli::try_parse_from(args)?.command {
         Command::Call(args) => Ok(args),
-        Command::Versions => unreachable!("it was asked for a call"),
+        _ => unreachable!("it was asked for a call"),
     }
 }
 
@@ -79,5 +79,20 @@ fn nonsense_is_refused() {
     ] {
         let refused = call(&args).unwrap_err();
         assert_eq!(refused.exit_code(), 2, "{args:?}");
+    }
+}
+
+#[cfg(feature = "devices")]
+#[test]
+fn a_device_is_chosen_only_if_devices_take_part() {
+    let sound = call(&["--devices", "--speaker", "headset"]).unwrap().sound;
+    assert!(sound.devices);
+    assert_eq!(
+        (sound.microphone, sound.speaker),
+        (None, Some("headset".into()))
+    );
+    assert!(!call(&[]).unwrap().sound.devices);
+    for device in ["--speaker", "--microphone"] {
+        assert!(call(&[device, "headset"]).is_err());
     }
 }

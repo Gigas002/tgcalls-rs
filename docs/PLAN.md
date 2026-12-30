@@ -84,11 +84,11 @@ the call failed, 2 bad usage.
 | tgcalls-rs-app | `lab/` | two local peers over a lossy network, a local reflector |
 | tgcalls-rs | `cli/`, `commands/` | the test command line |
 
-**Crate rules**: `serde_json` is allowed in the core (the signaling messages are JSON) and
-`clap` in the command line. `tgcalls-rs-devices` is added with milestone 4.
+**Crate rules**: `serde_json` is allowed in the core (the signaling messages are JSON), `clap`
+in the command line, and what leads to a system's devices in `tgcalls-rs-devices`.
 
 **Features**: `default = []`; `audio-processing`: echo cancellation, noise suppression and
-gain control (milestone 2); later one per video codec, and one per C or hardware codec.
+gain control (milestone 2); `devices` in the command line (milestone 4); later one per video codec, and one per C or hardware codec.
 
 **Dependencies**: listed in DECISIONS.md as each one lands.
 
@@ -151,7 +151,7 @@ runs before a push.
 
 ### 4. Devices
 
-- [ ] 4.1 `tgcalls-rs-devices`: microphone and speakers on Linux.
+- [x] 4.1 `tgcalls-rs-devices`: microphone and speakers on Linux.
 - [ ] 4.2 Windows.
 
 ### 5. Group voice chats
@@ -221,3 +221,6 @@ runs before a push.
       before; with OpenSSL at the other end some still take 1 s or 3 s
 - [x] 3.5 (ef7b118, 86bf1b9, d567a7a): by hand with tgcalls in 8.0.0, 11.0.0 and 13.0.0 and
       both roles, each parameter alone and all together; relays too, through one of ours
+- [x] 4.1 (c823d14): by hand through two virtual devices of a PipeWire 1.6: 104 to 126 ms from
+      mouth to ear; a speaker that is taken away; a sound server that is started again. That
+      found the bursts of 5052cc3

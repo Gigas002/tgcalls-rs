@@ -23,10 +23,42 @@ async fn both_sides_are_heard_and_the_delay_is_found() {
     assert!(report.connected_after.is_some());
     assert_eq!((report.losses, report.relayed), (0, None));
     for side in [report.caller, report.callee] {
-        assert!(side.syllables > 0, "{side:?}");
+        assert!(side.syllables > Some(0), "{side:?}");
         // The network's and the length of a frame at least.
         assert!(side.delay > Some(Duration::from_millis(60)), "{side:?}");
         assert!(side.statistics.packets.1 > 40, "{side:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_hears_oneself() {
+    let line = Line::default();
+    let Side {
+        microphone,
+        speaker,
+        ..
+    } = Side::new(&line, &line);
+    let report = hear_yourself(trial(0.0, 40), Real(microphone), Real(speaker)).await;
+    let report = report.unwrap();
+    let heard = std::mem::take(&mut lock(&line).delays);
+    assert!(!heard.is_empty());
+    assert!(heard.iter().all(|delay| *delay > Duration::from_millis(60)));
+    assert_eq!(report.callee.syllables, None);
+    assert!(report.caller.syllables > Some(0));
+}
+
+/// A microphone or a speaker that a frontend brings.
+struct Real<T: ?Sized>(Box<T>);
+
+impl Microphone for Real<dyn Microphone> {
+    fn record(&mut self, frame: &mut [i16; FRAME_LEN]) {
+        self.0.record(frame);
+    }
+}
+
+impl Speaker for Real<dyn Speaker> {
+    fn play(&mut self, frame: &[i16; FRAME_LEN]) {
+        self.0.play(frame);
     }
 }
 
@@ -48,7 +80,7 @@ async fn a_relay_carries_everything() {
         let report = try_call(trial).await.unwrap();
         let relayed = report.relayed.unwrap();
         for side in [report.caller, report.callee] {
-            assert!(side.syllables > 0, "{side:?}");
+            assert!(side.syllables > Some(0), "{side:?}");
             assert!(relayed > side.statistics.packets.0, "{relayed}");
         }
     }
@@ -63,7 +95,7 @@ async fn every_version_carries_a_call() {
         };
         let report = try_call(trial).await.unwrap();
         for side in [report.caller, report.callee] {
-            assert!(side.syllables > 0, "{version}: {side:?}");
+            assert!(side.syllables > Some(0), "{version}: {side:?}");
         }
     }
 }

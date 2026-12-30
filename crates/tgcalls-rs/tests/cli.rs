@@ -40,6 +40,20 @@ fn a_call_is_made_and_reported() {
     assert_eq!(home.path().read_dir().unwrap().count(), 0);
 }
 
+/// This environment names no sound server, so the one of this device is left alone.
+#[cfg(all(feature = "devices", target_os = "linux"))]
+#[test]
+fn no_sound_server_is_an_error() {
+    let home = tempfile::tempdir().unwrap();
+    for args in [&["devices"][..], &["call", "--devices"]] {
+        let o = run(home.path(), args);
+        assert_eq!(o.status.code(), Some(1));
+        assert!(o.stdout.is_empty());
+        let err = String::from_utf8(o.stderr).unwrap();
+        assert!(err.contains("cannot use the sound system"), "{err}");
+    }
+}
+
 #[test]
 fn bad_usage_exits_with_2() {
     let home = tempfile::tempdir().unwrap();

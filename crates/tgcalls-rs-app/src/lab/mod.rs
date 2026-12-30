@@ -71,8 +71,8 @@ pub struct Report {
 /// How a call was for one side.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Experience {
-    /// The syllables of the other side it heard.
-    pub syllables: usize,
+    /// The syllables of the other side it heard; `None` if nobody counted them.
+    pub syllables: Option<usize>,
     /// How long they took from the other's mouth, for half of them at most.
     pub delay: Option<Duration>,
     /// What the call counted.
@@ -85,6 +85,60 @@ pub struct Experience {
 ///
 /// [`Error`] if the calls can't be set up or break down.
 pub async fn try_call(trial: Trial) -> Result<Report> {
+    let (caller, callee) = (Line::default(), Line::default());
+    let callee_listens = Side::new(&callee, &caller);
+    talk(trial, Side::new(&caller, &callee), callee_listens).await
+}
+
+/// Makes a call in which the callee's speaker plays what comes into the caller's microphone:
+/// to hear oneself as others would. The other way, it is as in [`try_call`].
+///
+/// # Errors
+///
+/// [`Error`] if the calls can't be set up or break down.
+pub async fn hear_yourself(
+    trial: Trial,
+    microphone: impl Microphone + 'static,
+    speaker: impl Speaker + 'static,
+) -> Result<Report> {
+    let callee = Line::default();
+    let caller_speaks = Side {
+        microphone: Box::new(microphone),
+        ..Side::new(&Line::default(), &callee)
+    };
+    let callee_listens = Side {
+        speaker: Box::new(speaker),
+        incoming: None,
+        ..Side::new(&callee, &Line::default())
+    };
+    talk(trial, caller_speaks, callee_listens).await
+}
+
+/// What a peer says and hears.
+struct Side {
+    microphone: Box<dyn Microphone>,
+    speaker: Box<dyn Speaker>,
+    /// What the speaker counts its syllables on, if it does.
+    incoming: Option<Line>,
+}
+
+impl Side {
+    fn new(outgoing: &Line, incoming: &Line) -> Self {
+        Self {
+            microphone: Box::new(Mouth {
+                sample: 0,
+                line: outgoing.clone(),
+            }),
+            speaker: Box::new(Ear {
+                quiet: 0,
+                line: incoming.clone(),
+            }),
+            incoming: Some(incoming.clone()),
+        }
+    }
+}
+
+async fn talk(trial: Trial, caller: Side, callee: Side) -> Result<Report> {
     let start = clock::now();
     let relay = match trial.relay {
         Some(transport) => Some(LocalRelay::start(transport).await.map_err(Error::Relay)?),
@@ -96,9 +150,8 @@ pub async fn try_call(trial: Trial) -> Result<Report> {
         servers: relay.iter().map(|relay| relay.server().clone()).collect(),
         parameters: trial.parameters,
     };
-    let lines = [Line::default(), Line::default()];
-    let mut caller = Peer::new(Role::Caller, &settings, trial.conditions, &lines)?;
-    let mut callee = Peer::new(Role::Callee, &settings, trial.conditions, &lines)?;
+    let mut caller = Peer::new(Role::Caller, &settings, trial.conditions, caller)?;
+    let mut callee = Peer::new(Role::Callee, &settings, trial.conditions, callee)?;
     let mut dice = Dice::new(trial.signaling_loss, trial.conditions.seed);
     let mut connected_after = None;
     let mut end: Option<tokio::time::Instant> = None;
@@ -148,37 +201,21 @@ struct Peer {
     call: Call,
     events: mpsc::UnboundedReceiver<CallEvent>,
     state: State,
-    incoming: Line,
+    incoming: Option<Line>,
 }
 
 impl Peer {
-    /// `lines` are the caller's and the callee's to the other.
-    fn new(
-        role: Role,
-        settings: &Settings,
-        conditions: Conditions,
-        lines: &[Line; 2],
-    ) -> Result<Self> {
-        let (outgoing, incoming) = match role {
-            Role::Caller => (&lines[0], &lines[1]),
-            Role::Callee => (&lines[1], &lines[0]),
-        };
+    fn new(role: Role, settings: &Settings, conditions: Conditions, side: Side) -> Result<Self> {
         let ports = Ports {
-            microphone: Box::new(Mouth {
-                sample: 0,
-                line: outgoing.clone(),
-            }),
-            speaker: Box::new(Ear {
-                quiet: 0,
-                line: incoming.clone(),
-            }),
+            microphone: side.microphone,
+            speaker: side.speaker,
             interfaces: Box::new(Loopback),
             conditions: Conditions {
                 // Not the same packets on both sides.
                 seed: conditions.seed ^ u64::from(role == Role::Caller),
                 ..conditions
             },
-            // It has none to remove, and is measured by its syllables.
+            // There is none to remove, or it is to be heard as it is.
             #[cfg(feature = "audio-processing")]
             cleaning: None,
         };
@@ -189,17 +226,21 @@ impl Peer {
             call,
             events,
             state: State::Connecting,
-            incoming: incoming.clone(),
+            incoming: side.incoming,
         })
     }
 
     async fn stop(self) -> Result<Experience> {
         let statistics = self.call.stop().await?;
-        let mut delays = std::mem::take(&mut lock(&self.incoming).delays);
-        delays.sort_unstable();
+        let counted = |line: Line| std::mem::take(&mut lock(&line).delays);
+        let mut delays = self.incoming.map(counted);
+        let middle = delays.as_mut().and_then(|delays| {
+            delays.sort_unstable();
+            delays.get(delays.len() / 2).copied()
+        });
         Ok(Experience {
-            syllables: delays.len(),
-            delay: delays.get(delays.len() / 2).copied(),
+            syllables: delays.map(|delays| delays.len()),
+            delay: middle,
             statistics,
         })
     }

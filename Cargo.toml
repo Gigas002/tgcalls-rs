@@ -14,6 +14,7 @@ version = "0.1.0"
 # The workspace's own crates (docs/ARCHITECTURE.md §2, crates/README.md).
 tgcalls-rs-app = { path = "crates/tgcalls-rs-app", version = "0.1" }
 tgcalls-rs-core = { path = "crates/tgcalls-rs-core", version = "0.1" }
+tgcalls-rs-devices = { path = "crates/tgcalls-rs-devices", version = "0.1" }
 
 aes = { version = "0.9", features = ["zeroize"] }
 bytes = "1"

@@ -1884,6 +1884,7 @@ dependencies = [
  "clap",
  "tempfile",
  "tgcalls-rs-app",
+ "tgcalls-rs-devices",
  "thiserror 2.0.27",
  "tokio",
  "tracing-subscriber",

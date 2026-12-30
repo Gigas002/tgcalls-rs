@@ -29,6 +29,9 @@ pub enum Command {
     Versions,
     /// Make a call between two peers on this device and report how it went
     Call(CallArgs),
+    /// List the microphones and speakers
+    #[cfg(feature = "devices")]
+    Devices,
 }
 
 /// The call to make.
@@ -58,6 +61,26 @@ pub struct CallArgs {
     /// What the server asks for, as in `phoneCall.custom_parameters`
     #[arg(long, value_name = "JSON", value_parser = parameters)]
     pub parameters: Option<Parameters>,
+    /// Whose sound it is.
+    #[cfg(feature = "devices")]
+    #[command(flatten)]
+    pub sound: SoundArgs,
+}
+
+/// Which devices take part in the call.
+#[cfg(feature = "devices")]
+#[derive(Debug, Clone, Args)]
+pub struct SoundArgs {
+    /// Hear yourself as the other side would: speak into the microphone, and listen to the
+    /// speaker. Better with headphones
+    #[arg(long)]
+    pub devices: bool,
+    /// Another microphone than the default one, by its id from `devices`
+    #[arg(long, value_name = "ID", requires = "devices")]
+    pub microphone: Option<String>,
+    /// Another speaker than the default one, by its id from `devices`
+    #[arg(long, value_name = "ID", requires = "devices")]
+    pub speaker: Option<String>,
 }
 
 /// How a relay is reached.
