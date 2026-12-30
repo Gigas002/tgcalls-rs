@@ -134,7 +134,7 @@ runs before a push.
 - [x] 2.7 The bitrate follows the network, as the original's bandwidth estimation does; test:
       a simulated bottleneck.
 - [x] 2.8 `audio-processing`; test: an echo is removed.
-- [ ] 2.9 A checklist for a first call with an official app, for the user.
+- [x] 2.9 A checklist for a first call with an official app, for the user: FIRST_CALL.md.
 
 ### 3. The other versions
 
@@ -197,3 +197,9 @@ runs before a push.
 - [x] 1.7 driver (9bc8e51)
 - [x] 1.8 lab and command line (3263e57, 865aaf9, f67e8d7, d7612e8): by hand, 46 ms from mouth
   to ear on a perfect network, connected throughout with 30% loss and 100 ms
+- [x] 2.1 to 2.3 relays (efc400f, 0007b58, 945a533, 8522677, 4522469): the framing has the
+  bytes of the original C++; what a real relay answers is unknown until a call is made
+- [x] 2.4, 2.5 STUN and TURN (d01d62d, 7a64201, 0e0808f)
+- [x] 2.7 bitrate (61b5dba, 1faa517): a call fits into 44 kbit/s, from 63 before
+- [x] 2.8 cleaning (17893cd): 25 dB of an echo removed
+- [x] Milestone 2 with libwebrtc again: both roles, 10% loss, an ICE restart
