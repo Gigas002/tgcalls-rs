@@ -331,9 +331,26 @@ hands over packets as they come: its frame mode holds sound back after a loss, w
 jitter buffer's to decide. Four things are handled around it: sound is written only while
 there is a connection, since `str0m` would queue it and everything after it would be late;
 handshake packets that come before there is a way to answer are kept, since `str0m` drops
-them and the peer repeats them only after seconds; a connection counts by what comes over the
-path in use, since `str0m` holds on to a dead one for 20 s and more; and loss is reported
-every second instead of every five. **Alternatives**: `webrtc-rs` (does its own IO, far more
-code); our own ICE, DTLS and SRTP (thousands of lines where mistakes are vulnerabilities);
-libwebrtc (C++). **Cost**: 66 more crates to compile, among them an older major of the RustCrypto ones and
-`sctp-proto` 0.10 beside our 0.11.
+them and the peer repeats them only after seconds; a connection counts by what comes over
+the path in use, since `str0m` holds on to a dead one for 20 s and more; and loss is
+reported every second instead of every five. **Alternatives**: `webrtc-rs` (does its own IO,
+far more code); our own ICE, DTLS and SRTP (thousands of lines where mistakes are
+vulnerabilities); libwebrtc (C++). **Cost**: 66 more crates to compile, among them an older
+major of the RustCrypto ones and `sctp-proto` 0.10 beside our 0.11.
+
+## 2026-12-30 tokio for the driver
+
+**Decision**: `tokio` with `net`, `time`, `sync`, `rt` and `macros`, in `tgcalls-rs-app` only.
+**Why**: grammers and tgrs run on it, so a call is a task of the runtime that is there
+anyway. The core does no IO and knows nothing of it. **Alternatives**: a thread for each call
+with blocking sockets (no dependency, but every client would bridge it to its runtime);
+`async-io` or `smol` (a second runtime in the same program). **Cost**: none for a client that
+has it already.
+
+## 2026-12-30 One address per family, found by its route
+
+**Decision**: a call uses the address the system would send from, for IPv4 and for IPv6,
+looked up again every two seconds. **Why**: the peer learns no more about the device than it
+needs, no library that lists interfaces is necessary (all of them use `unsafe` or C), and a
+change of network is noticed. The original lists every interface. **Cost**: two peers whose
+only common network isn't the default route (a VPN on one side only) connect through a relay.

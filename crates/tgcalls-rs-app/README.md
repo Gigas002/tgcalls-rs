@@ -9,6 +9,10 @@ hand-written fake (docs/ARCHITECTURE.md §7.7).
 
 May depend on: `tgcalls-rs-core` ([crates/README.md](../README.md)).
 
+- [`call`](src/call/mod.rs): a private call that runs on tokio, with the ports `Microphone`
+  and `Speaker`.
+- [`network`](src/network/mod.rs): this device's addresses (the port `Interfaces`) and the
+  sockets on them.
 - [`clock`](src/clock/mod.rs): the `Clock` port, `SystemClock` and `ManualClock` (the fake
   tests drive).
 - [`session`](src/session/mod.rs): a `Session` in use: the greeting, the counter, how long

@@ -12,6 +12,8 @@ May depend on: no workspace crate ([crates/README.md](../README.md)).
   the messages, their compression, and the reliable channel they go over.
 - [`audio`](src/audio/mod.rs): the voice codec, Opus, and the jitter buffer that evens out
   how packets arrive.
+- [`call`](src/call/mod.rs): a private call as a whole, version 11.0.0 of the protocol: give
+  it packets, signaling, sound and the time, and `poll` what it wants done.
 
 Until the program does something real, the template's placeholders stay:
 [`counter`](src/counter/mod.rs), [`greeting`](src/greeting/mod.rs) and the feature `extra`.
