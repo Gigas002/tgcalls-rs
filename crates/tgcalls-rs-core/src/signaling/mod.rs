@@ -1,6 +1,8 @@
 //! What two peers tell each other through Telegram's servers to set up a call.
 
+pub mod channel;
 pub mod compression;
 pub mod message;
 
+pub use channel::SctpChannel;
 pub use message::{MediaState, Message, Rotation, VideoState};

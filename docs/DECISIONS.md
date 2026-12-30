@@ -297,3 +297,15 @@ they are the wire protocol, not a file format a frontend chooses, and the encryp
 them is the core's. **Alternatives**: message types in the core and their JSON in
 `tgcalls-rs-app` (the encrypted channel would be split over two crates, and could only be
 tested in the upper one). **Cost**: none new in the dependency tree of a Telegram client.
+
+## 2026-12-30 sctp-proto for the signaling channel
+
+**Decision**: `sctp-proto` 0.11 (with `bytes`, its packet type) under our own `SctpChannel`;
+`dcsctp`, WebRTC's SCTP in Rust, only in tests, as the peer. **Why**: it does no IO, forbids
+`unsafe`, and is the SCTP `str0m` uses. Tested against `dcsctp`, the implementation behind
+tgcalls' own channel, in both roles, with loss, repetition and reordering. Two things are
+handled around it: its client panics on an incoming INIT, which tgcalls' callee does send,
+and its server starts an association for every INIT; `SctpChannel` lets neither reach it.
+**Alternatives**: `dcsctp` for both (a second SCTP in the program, and less used outside
+WebRTC); our own (thousands of lines). **Cost**: until `str0m` moves from `sctp-proto` 0.10,
+two versions of it are compiled.

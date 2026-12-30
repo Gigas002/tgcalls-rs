@@ -41,6 +41,12 @@ pub enum Error {
     /// A signaling message's compressed data is damaged.
     #[error("cannot decompress a signaling message")]
     Compression,
+    /// The signaling channel can't be opened.
+    #[error("cannot open the signaling channel: {reason}")]
+    Channel {
+        /// What went wrong.
+        reason: String,
+    },
 }
 
 /// The crate's result type.

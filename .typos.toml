@@ -2,5 +2,6 @@
 flate = "flate"
 grammers = "grammers"
 ratatui = "ratatui"
+rto = "rto"
 [files]
 extend-exclude = [ "target/", ]

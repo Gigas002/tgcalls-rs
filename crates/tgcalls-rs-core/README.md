@@ -9,7 +9,7 @@ May depend on: no workspace crate ([crates/README.md](../README.md)).
 - [`key`](src/key/mod.rs): a call's key and which side of the call this is.
 - [`packet`](src/packet/mod.rs): the encryption of packets sent outside DTLS.
 - [`signaling`](src/signaling/mod.rs): what peers tell each other through Telegram's servers:
-  the messages and their compression.
+  the messages, their compression, and the reliable channel they go over.
 
 Until the program does something real, the template's placeholders stay:
 [`counter`](src/counter/mod.rs), [`greeting`](src/greeting/mod.rs) and the feature `extra`.
