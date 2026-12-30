@@ -2,7 +2,8 @@
 
 use std::time::Duration;
 
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
+use tgcalls_rs_app::Transport;
 use tgcalls_rs_app::lab::Trial;
 use tgcalls_rs_app::network::Conditions;
 
@@ -49,8 +50,17 @@ pub struct CallArgs {
     #[arg(long, value_name = "N", default_value_t = 1)]
     pub seed: u64,
     /// Go through a relay, as calls do that hide the peers' addresses
-    #[arg(long)]
-    pub relay: bool,
+    #[arg(long, value_name = "HOW", num_args = 0..=1, default_missing_value = "udp")]
+    pub relay: Option<Relay>,
+}
+
+/// How a relay is reached.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum Relay {
+    /// By UDP
+    Udp,
+    /// By TCP
+    Tcp,
 }
 
 impl From<&CallArgs> for Trial {
@@ -63,7 +73,10 @@ impl From<&CallArgs> for Trial {
                 seed: args.seed,
             },
             signaling_loss: args.signaling_loss / 100.0,
-            relay: args.relay,
+            relay: args.relay.map(|relay| match relay {
+                Relay::Udp => Transport::Udp,
+                Relay::Tcp => Transport::Tcp,
+            }),
         }
     }
 }

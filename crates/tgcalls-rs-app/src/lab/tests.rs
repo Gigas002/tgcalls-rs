@@ -9,7 +9,7 @@ fn trial(loss: f64, delay: u64) -> Trial {
             seed: 3,
         },
         signaling_loss: 0.0,
-        relay: false,
+        relay: None,
     }
 }
 
@@ -38,13 +38,15 @@ async fn lost_packets_are_noticed() {
 
 #[tokio::test(start_paused = true)]
 async fn a_relay_carries_everything() {
-    let mut trial = trial(0.0, 5);
-    trial.relay = true;
-    let report = try_call(trial).await.unwrap();
-    let relayed = report.relayed.unwrap();
-    for side in [report.caller, report.callee] {
-        assert!(side.syllables > 0, "{side:?}");
-        assert!(relayed > side.statistics.packets.0, "{relayed}");
+    for transport in [Transport::Udp, Transport::Tcp] {
+        let mut trial = trial(0.0, 5);
+        trial.relay = Some(transport);
+        let report = try_call(trial).await.unwrap();
+        let relayed = report.relayed.unwrap();
+        for side in [report.caller, report.callee] {
+            assert!(side.syllables > 0, "{side:?}");
+            assert!(relayed > side.statistics.packets.0, "{relayed}");
+        }
     }
 }
 

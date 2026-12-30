@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use tgcalls_rs_core::audio::{FRAME_LEN, SAMPLE_RATE};
 use tgcalls_rs_core::call::{Settings, State};
 use tgcalls_rs_core::key::{CallKey, KEY_LEN, Role};
+use tgcalls_rs_core::reflector::Transport;
 use tokio::sync::mpsc;
 
 use crate::call::{Call, CallEvent, Microphone, Ports, Speaker, Statistics};
@@ -41,8 +42,9 @@ pub struct Trial {
     /// The share of signaling packets that get lost, from 0 to 1.
     pub signaling_loss: f64,
     /// Only through a relay on this device, as a call goes whose sides don't trust each other
-    /// with their addresses.
-    pub relay: bool,
+    /// with their addresses. With one that is reached by TCP, it takes a second longer: calls
+    /// try to do without.
+    pub relay: Option<Transport>,
 }
 
 /// How it went.
@@ -79,8 +81,8 @@ pub struct Experience {
 pub async fn try_call(trial: Trial) -> Result<Report> {
     let start = clock::now();
     let relay = match trial.relay {
-        true => Some(LocalRelay::start().await.map_err(Error::Relay)?),
-        false => None,
+        Some(transport) => Some(LocalRelay::start(transport).await.map_err(Error::Relay)?),
+        None => None,
     };
     let settings = Settings {
         peer_to_peer: relay.is_none(),

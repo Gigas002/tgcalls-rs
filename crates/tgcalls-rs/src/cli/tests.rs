@@ -22,9 +22,20 @@ fn a_call_is_perfect_by_default() {
     assert_eq!((trial.conditions.loss, trial.signaling_loss), (0.0, 0.0));
     assert_eq!(
         (trial.conditions.delay, trial.relay),
-        (Duration::ZERO, false)
+        (Duration::ZERO, None)
     );
-    assert!(Trial::from(&call(&["--relay"]).unwrap()).relay);
+}
+
+#[test]
+fn a_relay_is_reached_by_udp_unless_told_otherwise() {
+    for (args, relay) in [
+        (&["--relay"][..], Transport::Udp),
+        (&["--relay", "udp"], Transport::Udp),
+        (&["--relay", "tcp"], Transport::Tcp),
+        (&["--relay", "--seed", "3"], Transport::Udp),
+    ] {
+        assert_eq!(Trial::from(&call(args).unwrap()).relay, Some(relay));
+    }
 }
 
 #[test]
@@ -44,6 +55,7 @@ fn nonsense_is_refused() {
         ["--signaling-loss", "-1"],
         ["--delay", "401"],
         ["--seconds", "0"],
+        ["--relay", "smoke"],
     ] {
         let refused = call(&args).unwrap_err();
         assert_eq!(refused.exit_code(), 2, "{args:?}");
