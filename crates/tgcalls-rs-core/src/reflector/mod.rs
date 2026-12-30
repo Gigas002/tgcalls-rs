@@ -126,6 +126,8 @@ pub struct Reflector {
     name: Name,
     ready: bool,
     next_hello: Instant,
+    /// How often connecting to it failed since something came from it.
+    failures: u32,
 }
 
 impl Reflector {
@@ -142,6 +144,7 @@ impl Reflector {
             ready: relay.transport == Transport::Tcp,
             relay,
             next_hello: now,
+            failures: 0,
         }
     }
 
@@ -157,9 +160,12 @@ impl Reflector {
         self.relay.transport
     }
 
-    /// The connection to the relay broke: it has to hear of this side again.
+    /// The connection to the relay broke: it has to hear of this side again. The more often
+    /// that happens without anything coming from it, the longer this waits.
     pub fn forgotten(&mut self, now: Instant) {
-        self.next_hello = now + HELLO_INTERVAL;
+        let interval = HELLO_INTERVAL * 2_u32.pow(self.failures.min(8));
+        self.next_hello = now + interval.min(KEEP_INTERVAL);
+        self.failures = self.failures.saturating_add(1);
     }
 
     /// What this side is called there.
@@ -219,6 +225,7 @@ impl Reflector {
             return None;
         }
         self.ready = true;
+        self.failures = 0;
         if rest.starts_with(&RELAYS_OWN) {
             return None;
         }

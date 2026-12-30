@@ -87,6 +87,22 @@ fn a_relay_reached_by_tcp_is_ready_and_hears_of_a_new_connection() {
 }
 
 #[test]
+fn a_relay_that_keeps_failing_is_tried_less_often() {
+    let now = Instant::now();
+    let mut reflector = Reflector::new(relay(Transport::Tcp), name(TAG).tag, now);
+    let wait = |reflector: &mut Reflector| {
+        reflector.forgotten(now);
+        (reflector.poll_timeout() - now).as_millis()
+    };
+    let waits: Vec<_> = (0..12).map(|_| wait(&mut reflector)).collect();
+    assert_eq!(waits[..6], [500, 1000, 2000, 4000, 8000, 10_000]);
+    assert_eq!(waits[11], 10_000);
+    let packet = reflector.wrap(name(PEERS_TAG), b"it works");
+    reflector.receive(&packet).unwrap();
+    assert_eq!(wait(&mut reflector), 500);
+}
+
+#[test]
 fn both_sides_reach_each_other() {
     let now = Instant::now();
     let (mut a, mut b) = (reflector(TAG, now), reflector(PEERS_TAG, now));
