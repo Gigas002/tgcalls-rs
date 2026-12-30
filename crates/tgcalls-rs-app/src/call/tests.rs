@@ -57,6 +57,7 @@ impl Side {
             microphone: Box::new(Tone(0)),
             speaker: Box::new(ear.clone()),
             interfaces: Box::new(network.clone()),
+            conditions: Conditions::PERFECT,
         };
         let key = CallKey::new(&[3; KEY_LEN], role).unwrap();
         let (call, events) = Call::start_checking(&key, ports, FRAME).unwrap();

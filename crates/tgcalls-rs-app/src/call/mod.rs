@@ -11,7 +11,7 @@ use tgcalls_rs_core::signaling::MediaState;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
-use crate::network::{Interfaces, Sockets, SystemInterfaces};
+use crate::network::{Conditions, Datagram, Interfaces, Sockets, SystemInterfaces};
 use crate::{Error, Result};
 
 #[cfg(test)]
@@ -49,6 +49,8 @@ pub struct Ports {
     pub speaker: Box<dyn Speaker>,
     /// The device's addresses.
     pub interfaces: Box<dyn Interfaces>,
+    /// What the network does to what is sent, apart from what it does anyway.
+    pub conditions: Conditions,
 }
 
 impl Ports {
@@ -58,6 +60,7 @@ impl Ports {
             microphone: Box::new(microphone),
             speaker: Box::new(speaker),
             interfaces: Box::new(SystemInterfaces),
+            conditions: Conditions::PERFECT,
         }
     }
 }
@@ -123,10 +126,10 @@ impl Call {
         let (events, receiver) = mpsc::unbounded_channel();
         let driver = Driver {
             call,
+            sockets: Sockets::new(ports.conditions),
             ports,
             network_check,
             events,
-            sockets: Sockets::default(),
             statistics: Statistics::default(),
         };
         let task = tokio::spawn(driver.run(inbox));
@@ -207,7 +210,8 @@ impl Driver {
                 self.pass_sound(now);
             }
             let timeout = self.flush(now);
-            let wake = timeout.min(next_frame).min(next_check);
+            let late = self.sockets.send_late(now).unwrap_or(timeout);
+            let wake = timeout.min(late).min(next_frame).min(next_check);
             sleep.as_mut().reset(wake.into());
             tokio::select! {
                 command = inbox.recv() => match command {
@@ -270,8 +274,12 @@ impl Driver {
                 Output::Packet(packet) => {
                     self.statistics.packets.0 += 1;
                     self.statistics.bytes.0 += packet.data.len() as u64;
-                    self.sockets
-                        .send(packet.source, packet.destination, &packet.data);
+                    let datagram = Datagram {
+                        source: packet.source,
+                        destination: packet.destination,
+                        data: packet.data,
+                    };
+                    self.sockets.send(now, datagram);
                     continue;
                 }
                 Output::Signaling(data) => CallEvent::Signaling(data),
