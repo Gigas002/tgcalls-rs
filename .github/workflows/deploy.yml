@@ -13,7 +13,7 @@ env:
   CARGO_TERM_COLOR: always
   # Crates to build, and to publish in dependency order.
   BINARY_CRATES: '["tgcalls-rs"]'
-  PUBLISH_CRATES: '["tgcalls-rs-core", "tgcalls-rs-app", "tgcalls-rs"]'
+  PUBLISH_CRATES: '["tgcalls-rs-core", "tgcalls-rs-app", "tgcalls-rs-devices", "tgcalls-rs"]'
 
 jobs:
   configure:
