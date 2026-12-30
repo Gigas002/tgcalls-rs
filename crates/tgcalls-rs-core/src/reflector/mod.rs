@@ -4,10 +4,14 @@
 //! What goes through is encrypted already. The relay's tag, which only the two sides get from
 //! the server, keeps others from using it.
 
+mod switchboard;
+
 use std::fmt;
 use std::net::{Ipv6Addr, SocketAddr};
 use std::num::NonZeroU32;
 use std::time::{Duration, Instant};
+
+pub use switchboard::Switchboard;
 
 #[cfg(test)]
 mod tests;
