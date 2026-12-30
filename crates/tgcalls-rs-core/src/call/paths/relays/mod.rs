@@ -8,9 +8,10 @@ use std::net::{Ipv6Addr, SocketAddr};
 use std::num::NonZeroU32;
 use std::time::{Duration, Instant};
 
+use str0m::Candidate;
 use str0m::net::Protocol;
 
-use super::Packet;
+use super::{Found, Packet};
 use crate::reflector::{Name, Reflector, Relay, Transport};
 use crate::{Error, Result};
 
@@ -34,7 +35,7 @@ pub(super) struct Relays {
     tcp_at: Option<Instant>,
     /// How many hosts there have been.
     counted: u16,
-    found: VecDeque<Found>,
+    found: VecDeque<FoundRelay>,
 }
 
 /// The relays from one address of this device.
@@ -47,16 +48,16 @@ struct Host {
 
 /// The peer can reach this side at another relay.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Found {
+pub(super) struct FoundRelay {
     /// The address of this device.
-    pub(super) local: SocketAddr,
+    local: SocketAddr,
     /// What stands for it and all its relays.
-    pub(super) stand_in: SocketAddr,
+    stand_in: SocketAddr,
     /// What this side is called there.
-    pub(super) name: Name,
+    name: Name,
     /// The relay's port, which belongs to the name.
-    pub(super) port: u16,
-    pub(super) transport: Transport,
+    port: u16,
+    transport: Transport,
 }
 
 /// What a packet that came in is.
@@ -154,7 +155,7 @@ impl Relays {
     }
 
     /// The next relay that has answered since the last call.
-    pub(super) fn poll_found(&mut self) -> Option<Found> {
+    pub(super) fn poll_found(&mut self) -> Option<FoundRelay> {
         self.found.pop_front()
     }
 
@@ -228,14 +229,37 @@ impl Relays {
 }
 
 impl Host {
-    fn found(&self, reflector: &Reflector) -> Found {
-        Found {
+    fn found(&self, reflector: &Reflector) -> FoundRelay {
+        FoundRelay {
             local: self.local,
             stand_in: self.stand_in,
             name: reflector.name(),
             port: reflector.relay().port(),
             transport: reflector.transport(),
         }
+    }
+}
+
+impl FoundRelay {
+    /// The address it gives this side.
+    pub(super) fn describe(self) -> Option<Found> {
+        let candidate = Candidate::relayed(self.stand_in, self.local, PROTOCOL).ok()?;
+        // As RFC 8445 computes it, with the preferences WebRTC has for relays.
+        let preference = match self.transport {
+            Transport::Udp => 2_u32,
+            Transport::Tcp => 1,
+        };
+        let number = self.name.number;
+        let priority = (preference << 24) + ((65535 - u32::from(number)) << 8) + 255;
+        let (name, port) = (self.name, self.port);
+        let line = format!(
+            "candidate:{number} 1 udp {priority} {name} {port} typ relay raddr 0.0.0.0 rport 0"
+        );
+        Some(Found {
+            local: self.local,
+            candidate,
+            line,
+        })
     }
 }
 

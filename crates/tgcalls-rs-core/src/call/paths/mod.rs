@@ -1,0 +1,152 @@
+//! The ways a packet can take between this device and the peer: straight, or through a relay.
+//! WebRTC picks one. Its packets are made into what goes over the network here, and back.
+
+mod candidate;
+mod relays;
+
+use std::borrow::Cow;
+use std::collections::VecDeque;
+use std::net::SocketAddr;
+use std::time::Instant;
+
+use str0m::Candidate;
+use str0m::net::Protocol;
+
+use super::{Packet, Settings};
+use crate::reflector::Name;
+use crate::{Error, Result, server};
+use candidate::CandidateLine;
+use relays::{Received, Relays};
+
+#[cfg(test)]
+mod tests;
+
+/// All ways of a call.
+#[derive(Debug)]
+pub(super) struct Paths {
+    peer_to_peer: bool,
+    /// The addresses of this device.
+    hosts: Vec<SocketAddr>,
+    relays: Relays,
+    found: VecDeque<Found>,
+}
+
+/// An address at which the peer can reach this device.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Found {
+    /// The address of this device it leads to.
+    pub(super) local: SocketAddr,
+    /// What WebRTC is told.
+    pub(super) candidate: Candidate,
+    /// What the peer is told.
+    pub(super) line: String,
+}
+
+impl Paths {
+    pub(super) fn new(now: Instant, settings: &Settings) -> Self {
+        Self {
+            peer_to_peer: settings.peer_to_peer,
+            hosts: Vec::new(),
+            relays: Relays::new(now, server::relays(&settings.servers)),
+            found: VecDeque::new(),
+        }
+    }
+
+    /// Whether this device has no address at all.
+    pub(super) fn is_empty(&self) -> bool {
+        self.hosts.is_empty()
+    }
+
+    /// Adds an address of this device; does nothing if it is known.
+    pub(super) fn add_host(&mut self, now: Instant, local: SocketAddr) -> Result<()> {
+        if self.hosts.contains(&local) {
+            return Ok(());
+        }
+        let candidate =
+            Candidate::host(local, Protocol::Udp).map_err(|_| Error::Address { address: local })?;
+        self.relays.add_host(now, local)?;
+        self.hosts.push(local);
+        if self.peer_to_peer {
+            self.found.extend(Found::new(local, local, candidate));
+        }
+        Ok(())
+    }
+
+    /// Forgets an address this device doesn't have any more.
+    pub(super) fn remove_host(&mut self, local: SocketAddr) {
+        self.hosts.retain(|host| *host != local);
+        self.found.retain(|found| found.local != local);
+        self.relays.remove_host(local);
+    }
+
+    /// The next address at which the peer can reach this device since the last call.
+    pub(super) fn poll_found(&mut self) -> Option<Found> {
+        let found = self.found.pop_front();
+        found.or_else(|| self.relays.poll_found()?.describe())
+    }
+
+    /// The next packet to a server that is due.
+    pub(super) fn poll_packet(&mut self, now: Instant) -> Option<Packet> {
+        self.relays.poll_hello(now)
+    }
+
+    pub(super) fn poll_timeout(&self) -> Option<Instant> {
+        self.relays.poll_timeout()
+    }
+
+    pub(super) fn handle_timeout(&mut self, now: Instant, connected: bool) -> Result<()> {
+        self.relays.handle_timeout(now, connected)
+    }
+
+    /// The connection from `local` to a server that is reached by TCP broke.
+    pub(super) fn disconnected(&mut self, now: Instant, local: SocketAddr, server: SocketAddr) {
+        self.relays.disconnected(now, local, server);
+    }
+
+    /// What to send for a packet of WebRTC's; `None` if there is no such way any more.
+    pub(super) fn wrap(&self, packet: Packet) -> Option<Packet> {
+        self.relays.wrap(packet)
+    }
+
+    /// The packet for WebRTC in one that came in; `None` if a server sent it for itself.
+    pub(super) fn unwrap<'a>(&mut self, packet: &'a Packet) -> Option<Cow<'a, Packet>> {
+        match self.relays.receive(packet) {
+            Received::Direct => Some(Cow::Borrowed(packet)),
+            Received::Relayed(packet) => Some(Cow::Owned(packet)),
+            Received::Nothing => None,
+        }
+    }
+
+    /// What WebRTC is told of an address of the peer; `None` if it can't be reached there.
+    pub(super) fn remote(&self, line: &str) -> Option<Candidate> {
+        let line = CandidateLine::parse(line)?;
+        let plain = match (line.address(), line.name()) {
+            (Some(address), _) => line.plain(address, Protocol::Udp),
+            (None, Some((name, port))) if self.relays.serve(name, port) => {
+                line.plain(name.address(port), relays::PROTOCOL)
+            }
+            _ => return None,
+        };
+        Candidate::from_sdp_string(&plain).ok()
+    }
+}
+
+/// What WebRTC knows the way as on which a packet came from `source`.
+pub(super) fn protocol(source: SocketAddr) -> Protocol {
+    match Name::of(source) {
+        Some(_) => relays::PROTOCOL,
+        None => Protocol::Udp,
+    }
+}
+
+impl Found {
+    /// The peer can reach `local` at `address`.
+    fn new(local: SocketAddr, address: SocketAddr, candidate: Candidate) -> Option<Self> {
+        let line = CandidateLine::parse(&candidate.to_sdp_string())?;
+        Some(Self {
+            local,
+            candidate,
+            line: line.plain(address, Protocol::Udp),
+        })
+    }
+}
