@@ -1,12 +1,13 @@
 # tgcalls-rs-core
 
-tgcalls-rs's domain: its rules, types and state. No IO (no files, terminal, network, clock or
-environment), no UI and no file formats, so every frontend and tool shares it and its tests
-need nothing but values.
+The protocol of Telegram calls: packet encryption, signaling, negotiation and audio. No IO
+(no sockets, files, threads or clock): packets, samples and the time go in; packets,
+samples and events come out. Its tests need nothing but values.
 
 May depend on: no workspace crate ([crates/README.md](../README.md)).
 
-The template's placeholder domain: [`counter`](src/counter/mod.rs), a count bounded by a
-maximum, and [`greeting`](src/greeting/mod.rs). Replace them with the project's own.
+- [`key`](src/key/mod.rs): a call's key and which side of the call this is.
+- [`packet`](src/packet/mod.rs): the encryption of packets sent outside DTLS.
 
-Features: `extra` (an extra greeting; shows how a feature is forwarded up the crates).
+Until the program does something real, the template's placeholders stay:
+[`counter`](src/counter/mod.rs), [`greeting`](src/greeting/mod.rs) and the feature `extra`.

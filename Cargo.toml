@@ -15,8 +15,13 @@ version = "0.1.0"
 tgcalls-rs-app = { path = "crates/tgcalls-rs-app", version = "0.1" }
 tgcalls-rs-core = { path = "crates/tgcalls-rs-core", version = "0.1" }
 
+aes = { version = "0.9", features = ["zeroize"] }
+constant_time_eq = "0.6"
+ctr = "0.10"
+sha2 = "0.11"
 tempfile = "3"
 thiserror = "2"
+zeroize = { version = "1", features = ["derive"] }
 
 [workspace.lints.rust]
 missing_docs = "warn"

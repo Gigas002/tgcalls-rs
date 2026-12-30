@@ -278,3 +278,13 @@ wire format as 11.0.0. Both sides advertise their versions and the call uses a c
 so a missing version is never negotiated. **Alternatives**: 13.0.0 first (its channel
 protocol replaces SDP with messages of its own, so it can't be tested against anything but
 tgcalls).
+
+## 2026-12-30 RustCrypto for the packets' encryption
+
+**Decision**: `aes`, `ctr`, `sha2` and `zeroize` from RustCrypto, and `constant_time_eq`.
+**Why**: the protocol fixes AES-256-CTR and SHA-256; these are pure Rust, use the
+processor's AES and SHA instructions when it has them, and need no OpenSSL. `zeroize` wipes
+keys. **Alternatives**: OpenSSL or BoringSSL as the original (C); `ring` and `aws-lc-rs` (C
+and assembly, no plain CTR); `subtle` for the comparison (last released in 2024, over the
+one year ARCHITECTURE.md §10.2 allows). **Cost**: small; `str0m` brings an older major of
+the same crates.
