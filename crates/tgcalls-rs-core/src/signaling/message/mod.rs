@@ -1,8 +1,11 @@
 //! The messages themselves: JSON objects, told apart by `@type`.
 
+pub mod channels;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{Error, Result};
+use channels::{Candidate, Channels, InitialSetup};
 
 #[cfg(test)]
 mod tests;
@@ -36,6 +39,16 @@ pub enum Message {
         mid: String,
         /// The media section it belongs to, by position.
         mline: i32,
+    },
+    /// How to connect to the sender, in versions without session descriptions.
+    InitialSetup(InitialSetup),
+    /// The streams the sender wants to send, or takes, in versions without session
+    /// descriptions.
+    NegotiateChannels(Channels),
+    /// Addresses where the sender may be reached, in versions without session descriptions.
+    Candidates {
+        /// The addresses.
+        candidates: Vec<Candidate>,
     },
     /// What the sender is sending. It goes over the peers' own connection once that is up.
     MediaState(MediaState),

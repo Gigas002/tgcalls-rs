@@ -102,7 +102,7 @@ impl Descriptions {
             Message::Offer { sdp } => self.handle_offer(rtc, &sdp),
             Message::Answer { sdp } => self.handle_answer(rtc, &sdp),
             Message::Candidate { sdp, .. } => self.hold_candidate(&sdp),
-            Message::MediaState(_) => {}
+            _ => tracing::debug!("a message of another version is ignored"),
         }
     }
 
