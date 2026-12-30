@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use str0m::Candidate;
 use str0m::net::Protocol;
 
-use super::{Found, Packet};
+use super::{Found, Packet, Received};
 use crate::reflector::{Name, Reflector, Relay, Transport};
 use crate::{Error, Result};
 
@@ -58,17 +58,6 @@ pub(super) struct FoundRelay {
     /// The relay's port, which belongs to the name.
     port: u16,
     transport: Transport,
-}
-
-/// What a packet that came in is.
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum Received {
-    /// It didn't come from a relay.
-    Direct,
-    /// It is the relay's own, or of no use.
-    Nothing,
-    /// The peer sent this through a relay.
-    Relayed(Packet),
 }
 
 impl Relays {

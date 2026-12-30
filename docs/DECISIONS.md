@@ -390,3 +390,7 @@ with the server.
 
 A STUN server is asked only if the call may go straight to the peer, and only until there is
 a connection: the packets of the call keep the way open then. The original asks all along.
+
+A TURN server is a STUN server too, as in WebRTC. The first check to each address of the
+peer waits until the server lets it through, which saves the 100 ms after which WebRTC
+would repeat it. Only the server's IPv4 address is asked for, as in WebRTC.

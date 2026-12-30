@@ -257,15 +257,17 @@ impl Call {
     /// one, if it has any, or gets one.
     pub fn remove_host(&mut self, address: SocketAddr) {
         self.paths.remove_host(address);
+        self.forget(|known| known.local == address);
+        self.cut_off = self.paths.is_empty() && self.state() != State::Connecting;
+    }
+
+    /// Takes back what WebRTC knows about addresses.
+    fn forget(&mut self, gone: impl Fn(&Address) -> bool) {
         let known = &self.addresses[..self.announced];
-        self.announced = known.iter().filter(|known| known.local != address).count();
-        for known in self
-            .addresses
-            .extract_if(.., |known| known.local == address)
-        {
+        self.announced = known.iter().filter(|known| !gone(known)).count();
+        for known in self.addresses.extract_if(.., |known| gone(known)) {
             self.rtc.direct_api().invalidate_candidate(&known.candidate);
         }
-        self.cut_off = self.paths.is_empty() && self.state() != State::Connecting;
     }
 
     /// Tells WebRTC and the peer of the addresses that were found.
@@ -278,6 +280,9 @@ impl Call {
                 line: found.line,
             });
             self.announce(now);
+        }
+        while let Some(lost) = self.paths.poll_lost() {
+            self.forget(|known| known.candidate.addr() == lost);
         }
     }
 
@@ -421,13 +426,13 @@ impl Call {
                     if !is_check(&transmit.contents) {
                         self.path = Some(transmit.destination);
                     }
-                    let packet = self.paths.wrap(Packet {
+                    let way = Packet {
                         source: transmit.source,
                         destination: transmit.destination,
                         transport: Transport::Udp,
                         data: transmit.contents.into(),
-                    });
-                    if let Some(packet) = packet {
+                    };
+                    if let Some(packet) = self.paths.wrap(now, way) {
                         return Output::Packet(packet);
                     }
                 }

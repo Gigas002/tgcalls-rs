@@ -38,7 +38,24 @@ pub enum ServerKind {
     WebRtc {
         /// It says what a device's address looks like from outside.
         stun: bool,
+        /// It passes on what the sides send each other, for those who know this.
+        turn: Option<Credentials>,
     },
+}
+
+/// What a TURN server asks for.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Credentials {
+    /// Who uses it.
+    pub username: String,
+    /// What proves that.
+    pub password: String,
+}
+
+impl fmt::Debug for Credentials {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Credentials").finish_non_exhaustive()
+    }
 }
 
 impl fmt::Debug for ServerKind {
@@ -48,7 +65,11 @@ impl fmt::Debug for ServerKind {
                 .debug_struct("Reflector")
                 .field("tcp", tcp)
                 .finish_non_exhaustive(),
-            Self::WebRtc { stun } => f.debug_struct("WebRtc").field("stun", stun).finish(),
+            Self::WebRtc { stun, turn } => f
+                .debug_struct("WebRtc")
+                .field("stun", stun)
+                .field("turn", turn)
+                .finish(),
         }
     }
 }
@@ -86,9 +107,30 @@ pub(crate) fn relays(servers: &[Server]) -> Vec<Relay> {
     relays.collect()
 }
 
-/// The STUN servers among `servers`.
+/// The STUN servers among `servers`. A TURN server is one as well.
 pub(crate) fn mirrors(servers: &[Server]) -> Vec<SocketAddr> {
-    let asked = |server: &&Server| matches!(server.kind, ServerKind::WebRtc { stun: true });
+    let asked = |server: &&Server| match &server.kind {
+        ServerKind::WebRtc { stun, turn } => *stun || turn.is_some(),
+        ServerKind::Reflector { .. } => false,
+    };
     let servers = servers.iter().filter(asked);
     servers.flat_map(Server::addresses).collect()
+}
+
+/// The TURN servers among `servers`, and what they ask for.
+pub(crate) fn allocators(servers: &[Server]) -> Vec<(SocketAddr, Credentials)> {
+    let mut allocators = Vec::new();
+    for server in servers {
+        let ServerKind::WebRtc {
+            turn: Some(turn), ..
+        } = &server.kind
+        else {
+            continue;
+        };
+        // Telegram leaves them out where there are none.
+        if !turn.username.is_empty() && !turn.password.is_empty() {
+            allocators.extend(server.addresses().map(|address| (address, turn.clone())));
+        }
+    }
+    allocators
 }

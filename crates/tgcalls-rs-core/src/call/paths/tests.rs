@@ -103,5 +103,11 @@ fn what_comes_straight_stays_as_it_is() {
         data: b"straight".to_vec(),
     };
     assert_eq!(paths.unwrap(now, &packet).as_deref(), Some(&packet));
-    assert_eq!(paths.wrap(answer(packet.clone())), Some(answer(packet)));
+    assert_eq!(
+        paths.wrap(now, answer(packet.clone())),
+        Some(answer(packet.clone()))
+    );
+    // Nothing leaves from an address that was taken back.
+    paths.remove_host(local());
+    assert_eq!(paths.wrap(now, answer(packet)), None);
 }

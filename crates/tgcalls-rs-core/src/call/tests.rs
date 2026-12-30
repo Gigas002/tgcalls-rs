@@ -470,7 +470,7 @@ fn the_straight_way_is_preferred() {
 
 #[test]
 fn peers_behind_routers_find_each_other() {
-    let mut world = hidden(&helped(ServerKind::WebRtc { stun: true }));
+    let mut world = hidden(&helped(false));
     world.run(SECOND * 5);
     assert!(world.both_hear(), "{:?}", world.levels());
     world.ways = [0; 2];
@@ -486,6 +486,53 @@ fn peers_behind_routers_need_help() {
     let mut world = hidden(&direct());
     world.run(SECOND * 5);
     assert_eq!(world.states(), [[], []]);
+}
+
+/// The kinds of all addresses that a side told the other.
+fn told(side: &Side) -> Vec<&str> {
+    let announced = side.call.addresses[..side.call.announced].iter();
+    announced
+        .filter_map(|known| Some(known.line.split_once(" typ ")?.1))
+        .collect()
+}
+
+#[test]
+fn a_turn_server_carries_a_call_that_may_not_go_straight() {
+    let settings = Settings {
+        peer_to_peer: false,
+        ..helped(true)
+    };
+    let mut world = hidden(&settings);
+    let start = world.now;
+    world.run(SECOND * 5);
+    assert!(world.both_hear(), "{:?}", world.levels());
+    assert_eq!(world.states(), [[State::Connected], [State::Connected]]);
+    for side in &world.sides {
+        assert_eq!(told(side), ["relay"]);
+        let took = side.heard.unwrap() - start;
+        assert!(took < SECOND, "{took:?}");
+    }
+    assert_eq!(world.ways[0], 0);
+}
+
+#[test]
+fn a_turn_server_helps_where_there_is_no_straight_way() {
+    let mut world = hidden(&helped(true));
+    world.walled = true;
+    world.run(SECOND * 5);
+    assert!(world.both_hear(), "{:?}", world.levels());
+    for side in &world.sides {
+        assert_eq!(told(side), ["host", "srflx", "relay"]);
+    }
+    // The straight way opens and is taken.
+    world.walled = false;
+    world.run(SECOND * 30);
+    world.ways = [0; 2];
+    world.run(SECOND * 10);
+    assert!(world.both_hear(), "{:?}", world.levels());
+    let [straight, relayed] = world.ways;
+    assert!(straight > 500 && relayed < 200, "{:?}", world.ways);
+    assert_eq!(world.states(), [[State::Connected], [State::Connected]]);
 }
 
 #[test]

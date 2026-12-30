@@ -13,4 +13,4 @@ pub mod signaling;
 pub use call::Call;
 pub use error::{Error, Result};
 pub use key::{CallKey, Role};
-pub use server::{Server, ServerKind};
+pub use server::{Credentials, Server, ServerKind};

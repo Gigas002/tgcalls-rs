@@ -37,13 +37,31 @@ fn relays_are_counted_by_their_id() {
 }
 
 #[test]
-fn stun_servers_are_told_apart_and_not_counted() {
-    let stun = |id, stun| Server {
-        kind: ServerKind::WebRtc { stun },
+fn stun_and_turn_servers_are_told_apart_and_not_counted() {
+    let turn = |username: &str, password: &str| {
+        Some(Credentials {
+            username: username.into(),
+            password: password.into(),
+        })
+    };
+    let webrtc = |id, stun, turn| Server {
+        kind: ServerKind::WebRtc { stun, turn },
         ..server(id, false)
     };
-    let servers = [stun(1, true), server(2, false), stun(3, false)];
-    assert_eq!(mirrors(&servers), [([192, 0, 2, 1], 598).into()]);
+    let servers = [
+        webrtc(1, true, None),
+        server(2, false),
+        webrtc(3, false, None),
+        webrtc(4, false, turn("user", "secret")),
+        webrtc(5, true, turn("", "secret")),
+        webrtc(6, true, turn("user", "")),
+    ];
+    let at = |last| SocketAddr::from(([192, 0, 2, last], 598));
+    assert_eq!(mirrors(&servers), [at(1), at(4), at(5), at(6)]);
+    assert_eq!(
+        allocators(&servers),
+        [(at(4), turn("user", "secret").unwrap())]
+    );
     let numbers: Vec<_> = relays(&servers).iter().map(|relay| relay.number).collect();
     assert_eq!(numbers, [1]);
 }
@@ -62,4 +80,21 @@ fn the_tag_is_not_shown() {
         shown.contains("tcp: false") && !shown.contains("peer_tag"),
         "{shown}"
     );
+}
+
+#[test]
+fn debug_output_has_no_secrets() {
+    let credentials = Credentials {
+        username: "user".into(),
+        password: "secret".into(),
+    };
+    let webrtc = ServerKind::WebRtc {
+        stun: true,
+        turn: Some(credentials),
+    };
+    let shown = format!("{webrtc:?} {:?}", server(77, true));
+    assert!(shown.contains("stun") && shown.contains("tcp"), "{shown}");
+    for secret in ["user", "secret", "[77", "77, 77"] {
+        assert!(!shown.contains(secret), "{shown}");
+    }
 }

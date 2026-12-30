@@ -1,6 +1,7 @@
 //! The ways a packet can take between this device and the peer: straight, or through a relay.
 //! WebRTC picks one. Its packets are made into what goes over the network here, and back.
 
+mod allocations;
 mod candidate;
 mod mirrors;
 mod relays;
@@ -16,9 +17,10 @@ use str0m::net::Protocol;
 use super::{Packet, Settings};
 use crate::reflector::Name;
 use crate::{Error, Result, server};
+use allocations::{Allocations, Change};
 use candidate::CandidateLine;
 use mirrors::{Mirrored, Mirrors};
-use relays::{Received, Relays};
+use relays::Relays;
 
 #[cfg(test)]
 mod tests;
@@ -31,7 +33,20 @@ pub(super) struct Paths {
     hosts: Vec<SocketAddr>,
     relays: Relays,
     mirrors: Mirrors,
+    allocations: Allocations,
     found: VecDeque<Found>,
+    lost: VecDeque<SocketAddr>,
+}
+
+/// What a packet that came in is.
+#[derive(Debug, PartialEq, Eq)]
+enum Received {
+    /// It didn't come from a server.
+    Direct,
+    /// It is the server's own, or of no use.
+    Nothing,
+    /// The peer sent this through a server.
+    Relayed(Packet),
 }
 
 /// An address at which the peer can reach this device.
@@ -57,7 +72,9 @@ impl Paths {
             hosts: Vec::new(),
             relays: Relays::new(now, server::relays(&settings.servers)),
             mirrors: Mirrors::new(mirrors),
+            allocations: Allocations::new(now, server::allocators(&settings.servers)),
             found: VecDeque::new(),
+            lost: VecDeque::new(),
         }
     }
 
@@ -75,6 +92,7 @@ impl Paths {
             Candidate::host(local, Protocol::Udp).map_err(|_| Error::Address { address: local })?;
         self.relays.add_host(now, local)?;
         self.mirrors.add_host(now, local);
+        self.allocations.add_host(now, local);
         self.hosts.push(local);
         if self.peer_to_peer {
             self.found.extend(Found::new(local, local, candidate));
@@ -88,6 +106,7 @@ impl Paths {
         self.found.retain(|found| found.local != local);
         self.relays.remove_host(local);
         self.mirrors.remove_host(local);
+        self.allocations.remove_host(local);
     }
 
     /// The next address at which the peer can reach this device since the last call.
@@ -98,23 +117,48 @@ impl Paths {
             let found = candidate.and_then(|candidate| Found::new(local, outside, candidate));
             self.found.extend(found);
         }
+        while let Some(change) = self.allocations.poll_change() {
+            match change {
+                Change::Found { local, relayed } => {
+                    let candidate = Candidate::relayed(relayed, local, Protocol::Udp).ok();
+                    let found = candidate.and_then(|c| Found::new(local, relayed, c));
+                    self.found.extend(found);
+                }
+                Change::Lost(relayed) => {
+                    self.found.retain(|found| found.candidate.addr() != relayed);
+                    self.lost.push_back(relayed);
+                }
+            }
+        }
         let found = self.found.pop_front();
         found.or_else(|| self.relays.poll_found()?.describe())
+    }
+
+    /// The next address that this device doesn't have any more, though what it got it with is
+    /// there.
+    pub(super) fn poll_lost(&mut self) -> Option<SocketAddr> {
+        self.lost.pop_front()
     }
 
     /// The next packet to a server that is due.
     pub(super) fn poll_packet(&mut self, now: Instant) -> Option<Packet> {
         let hello = self.relays.poll_hello(now);
-        hello.or_else(|| self.mirrors.poll_question(now))
+        let packet = hello.or_else(|| self.mirrors.poll_question(now));
+        packet.or_else(|| self.allocations.poll_packet(now))
     }
 
     pub(super) fn poll_timeout(&self) -> Option<Instant> {
-        let timeouts = [self.relays.poll_timeout(), self.mirrors.poll_timeout()];
+        let timeouts = [
+            self.relays.poll_timeout(),
+            self.mirrors.poll_timeout(),
+            self.allocations.poll_timeout(),
+        ];
         timeouts.into_iter().flatten().min()
     }
 
     pub(super) fn handle_timeout(&mut self, now: Instant, connected: bool) -> Result<()> {
         self.mirrors.set_connected(connected);
+        self.allocations.set_connected(connected);
         self.relays.handle_timeout(now, connected)
     }
 
@@ -124,8 +168,12 @@ impl Paths {
     }
 
     /// What to send for a packet of WebRTC's; `None` if there is no such way any more.
-    pub(super) fn wrap(&self, packet: Packet) -> Option<Packet> {
-        self.relays.wrap(packet)
+    pub(super) fn wrap(&mut self, now: Instant, packet: Packet) -> Option<Packet> {
+        if self.allocations.contain(packet.source) {
+            return self.allocations.wrap(now, packet);
+        }
+        let packet = self.relays.wrap(packet)?;
+        self.hosts.contains(&packet.source).then_some(packet)
     }
 
     /// The packet for WebRTC in one that came in; `None` if a server sent it for itself.
@@ -137,7 +185,11 @@ impl Paths {
         if self.mirrors.receive(now, packet) {
             return None;
         }
-        match self.relays.receive(packet) {
+        let received = match self.allocations.receive(now, packet) {
+            Received::Direct => self.relays.receive(packet),
+            received => received,
+        };
+        match received {
             Received::Direct => Some(Cow::Borrowed(packet)),
             Received::Relayed(packet) => Some(Cow::Owned(packet)),
             Received::Nothing => None,

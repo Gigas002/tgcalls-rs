@@ -1,23 +1,18 @@
 //! A simulated network with two calls in it, in a time of its own.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::net::IpAddr;
+mod helper;
 
-use turn_server_proto::api::TurnServerApi;
-use turn_server_proto::server::TurnServer;
-use turn_server_proto::types::prelude::DelayedTransmitBuild;
-use turn_server_proto::types::{Instant as ServerInstant, TransportType};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
 use crate::audio::signals;
 use crate::key::KEY_LEN;
 use crate::reflector::Switchboard;
 use crate::server::ServerKind;
+pub(super) use helper::{Datagram, Helper};
 
 const FRAME: Duration = Duration::from_millis(20);
 pub(super) const SECOND: Duration = Duration::from_secs(1);
-/// Where the STUN and TURN server is.
-const HELPER: [u8; 4] = [192, 0, 2, 200];
 
 /// One device of a call, and what its user sees.
 pub(super) struct Side {
@@ -155,7 +150,7 @@ pub(super) struct World {
     /// Only TCP gets through.
     pub(super) no_datagrams: bool,
     pub(super) relays: Vec<(Server, Switchboard)>,
-    helper: TurnServer,
+    helper: Helper,
     /// Whom each side has sent something.
     known: BTreeSet<(usize, SocketAddr)>,
     /// How many packets went straight to the other side, and through relays.
@@ -182,7 +177,7 @@ impl World {
             walled: false,
             no_datagrams: false,
             relays: settings.servers.iter().map(relay).collect(),
-            helper: TurnServer::new(TransportType::Udp, (HELPER, 3478).into(), "here".into()),
+            helper: Helper::new(now),
             known: BTreeSet::new(),
             ways: [0; 2],
             random: 0x9e37_79b9_7f4a_7c15,
@@ -252,8 +247,9 @@ impl World {
                     };
                     reached.push((to, packet));
                 }
-            } else if destination.ip() == IpAddr::from(HELPER) {
-                on_the_way.extend(self.ask_helper(source, destination, &data));
+            } else if Helper::is_at(destination) {
+                let datagram = (source, destination, data);
+                on_the_way.extend(self.helper.receive(self.now, &datagram));
             } else {
                 on_the_way.extend(self.ask_relay(tcp, source, destination, &data));
             }
@@ -268,7 +264,7 @@ impl World {
         source: SocketAddr,
         relay: SocketAddr,
         data: &[u8],
-    ) -> Option<(SocketAddr, SocketAddr, Vec<u8>)> {
+    ) -> Option<Datagram> {
         let (server, switchboard) = self.relays.iter_mut().find(|(server, _)| {
             is_tcp(server) == tcp && server.addresses().any(|address| address == relay)
         })?;
@@ -276,35 +272,6 @@ impl World {
         let same = |address: &SocketAddr| address.is_ipv4() == destination.is_ipv4();
         let source = server.addresses().find(same)?;
         Some((source, destination, data))
-    }
-
-    /// What the STUN and TURN server sends for a packet.
-    fn ask_helper(
-        &mut self,
-        source: SocketAddr,
-        destination: SocketAddr,
-        data: &[u8],
-    ) -> Vec<(SocketAddr, SocketAddr, Vec<u8>)> {
-        let now = ServerInstant::from_std(self.now);
-        let received = turn_server_proto::stun::agent::Transmit::new(
-            data,
-            TransportType::Udp,
-            source,
-            destination,
-        );
-        let answer = self.helper.recv(received, now);
-        let mut sent: Vec<_> = answer
-            .map(|answer| {
-                // turn-server-proto 0.8 sends the answer to a STUN question to itself.
-                let to = Some(answer.to).filter(|to| *to != destination);
-                (answer.from, to.unwrap_or(source), answer.data.build())
-            })
-            .into_iter()
-            .collect();
-        while let Some(more) = self.helper.poll_transmit(now) {
-            sent.push((more.from, more.to, more.data));
-        }
-        sent
     }
 
     /// Takes everything a side has to say.
@@ -409,15 +376,11 @@ pub(super) fn hidden(settings: &Settings) -> World {
     world
 }
 
-pub(super) fn helped(kind: ServerKind) -> Settings {
+/// With the help of a STUN server, or also of a TURN server.
+pub(super) fn helped(turn: bool) -> Settings {
+    let credentials = turn.then(Helper::credentials);
     Settings {
         peer_to_peer: true,
-        servers: vec![Server {
-            id: 9,
-            ipv4: Some(HELPER.into()),
-            ipv6: None,
-            port: 3478,
-            kind,
-        }],
+        servers: vec![Helper::describe(!turn, credentials)],
     }
 }

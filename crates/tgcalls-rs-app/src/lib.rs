@@ -58,5 +58,5 @@ pub use tgcalls_rs_core::audio::{FRAME_LEN, SAMPLE_RATE};
 pub use tgcalls_rs_core::call::{SUPPORTED_VERSIONS, Settings, State};
 pub use tgcalls_rs_core::key::{CallKey, KEY_LEN, Role};
 pub use tgcalls_rs_core::reflector::Transport;
-pub use tgcalls_rs_core::server::{Server, ServerKind};
+pub use tgcalls_rs_core::server::{Credentials, Server, ServerKind};
 pub use tgcalls_rs_core::signaling::{MediaState, Rotation, VideoState};
