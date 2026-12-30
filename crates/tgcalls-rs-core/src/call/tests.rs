@@ -1,6 +1,11 @@
+use str0m::change::{SdpAnswer, SdpPendingOffer};
+use str0m::media::Direction;
+
+use super::negotiation::sdp;
 use super::world::*;
 use super::*;
 use crate::audio::codec::DEFAULT_BITRATE;
+use crate::key::Role;
 use crate::server::ServerKind;
 use crate::version::SUPPORTED_VERSIONS;
 
@@ -402,19 +407,6 @@ fn of_two_offers_at_once_the_caller_gives_way() {
     assert!(sdp.contains("m=application "));
 }
 
-#[test]
-fn a_callee_keeps_its_offer() {
-    let mut script = Script::new(Role::Callee);
-    let mut peer = peer();
-    let (sdp, pending) = offer_of(&mut peer);
-    let answer = answer_in(&script.say(&Message::Offer { sdp })).unwrap();
-    peer.sdp_api().accept_answer(pending, answer).unwrap();
-    script.call.want_offer(Restart::Yes);
-    assert!(matches!(script.exchange()[..], [Message::Offer { .. }]));
-    let (sdp, _) = offer_of(&mut peer);
-    assert_eq!(script.say(&Message::Offer { sdp }), []);
-}
-
 /// Older versions of tgcalls send their sound in a section of its own instead of the offered
 /// one.
 #[test]
@@ -444,19 +436,6 @@ fn descriptions_that_make_no_sense_are_ignored() {
 }
 
 #[test]
-fn addresses_of_the_peer_are_kept_up_to_a_limit() {
-    let mut script = Script::new(Role::Callee);
-    for n in 0..200 {
-        script.say(&Message::Candidate {
-            sdp: format!("candidate:{n} 1 udp 2130706431 10.0.0.1 {} typ host", n + 1),
-            mid: "0".into(),
-            mline: 0,
-        });
-    }
-    assert_eq!(script.call.held_candidates.len(), MAX_HELD_CANDIDATES);
-}
-
-#[test]
 fn an_address_nobody_can_reach_is_refused() {
     let now = Instant::now();
     let mut call = Call::new(&key(Role::Caller), &direct(), now).unwrap();
@@ -469,7 +448,7 @@ fn an_address_nobody_can_reach_is_refused() {
 fn debug_output_has_no_secrets() {
     let call = Call::new(&key(Role::Caller), &direct(), Instant::now()).unwrap();
     let text = format!("{call:?}");
-    assert!(text.starts_with("Call { role: Caller, state: Connecting"));
+    assert!(text.starts_with("Call { state: Connecting"));
     assert!(!text.contains("ufrag") && !text.contains("pwd"));
 }
 

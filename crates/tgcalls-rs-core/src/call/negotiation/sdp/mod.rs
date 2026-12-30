@@ -17,7 +17,7 @@ pub(super) fn candidates(sdp: &str) -> impl Iterator<Item = &str> {
 }
 
 /// The value of the first `a=<name>:` line.
-pub(super) fn attribute<'a>(sdp: &'a str, name: &str) -> Option<&'a str> {
+pub(in crate::call) fn attribute<'a>(sdp: &'a str, name: &str) -> Option<&'a str> {
     sdp.lines().find_map(|line| {
         line.strip_prefix("a=")?
             .strip_prefix(name)?

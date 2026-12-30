@@ -5,9 +5,9 @@
 //! each, call [`Call::poll`] until it returns [`Output::Timeout`].
 
 mod connection;
+mod negotiation;
 mod paths;
 mod rate;
-mod sdp;
 mod voice;
 
 use std::collections::VecDeque;
@@ -15,23 +15,22 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use str0m::change::{SdpAnswer, SdpOffer, SdpPendingOffer};
 use str0m::channel::ChannelId;
-use str0m::format::Codec;
-use str0m::media::{Direction, MediaKind, Mid, Pt};
+use str0m::media::MediaKind;
 use str0m::net::Receive;
 use str0m::rtp::{Extension, RtpWrite, SeqNo};
-use str0m::{Candidate, Input, Rtc, RtcError};
+use str0m::{Candidate, Input, Rtc};
 
 use crate::audio::FRAME_LEN;
 use crate::audio::jitter::JitterStats;
-use crate::key::{CallKey, Role};
+use crate::key::CallKey;
 use crate::reflector::Transport;
 use crate::server::Server;
 use crate::signaling::{MediaState, Message, SignalingLink};
 use crate::version::Version;
 use crate::{Error, Result};
 use connection::Connection;
+use negotiation::{CHANNEL_LABEL, Descriptions};
 use paths::Paths;
 use rate::Rate;
 use voice::{Hearing, Speaking};
@@ -43,9 +42,6 @@ mod tests;
 #[cfg(test)]
 mod world;
 
-/// The name of the data channel peers tell each other their state on, and of their streams.
-const CHANNEL_LABEL: &str = "data";
-const STREAM_ID: &str = "0";
 /// The number of the header extension that says which stream a packet belongs to.
 const MID_EXTENSION: u8 = 4;
 /// A connection on which nothing came for this long is lost: the peer sends sound all the time,
@@ -55,8 +51,6 @@ const STATS_INTERVAL: Duration = Duration::from_secs(1);
 /// How often the peer hears how much of its sound gets lost, so it can protect it. WebRTC
 /// takes 5 s, in which a call is hard to understand.
 const REPORT_INTERVAL: Duration = Duration::from_secs(1);
-/// The most addresses of the peer that are kept until they can be used.
-const MAX_HELD_CANDIDATES: usize = 100;
 /// The most packets of the handshake that are kept until there is a way to answer them.
 const MAX_HELD_HANDSHAKE: usize = 16;
 /// The largest datagram peers send: what fits into an Ethernet frame.
@@ -113,7 +107,6 @@ pub enum Event {
 
 /// One side of a private call.
 pub struct Call {
-    role: Role,
     link: SignalingLink,
     rtc: Rtc,
     connection: Connection,
@@ -122,28 +115,17 @@ pub struct Call {
     last_received: Option<Instant>,
     /// It was connected and has no address any more.
     cut_off: bool,
-    /// Our offer that has no answer yet.
-    offered: Option<SdpPendingOffer>,
-    /// An offer has to be made once nothing else is being negotiated; whether it should find
-    /// new ways to connect.
-    wants_offer: Option<Restart>,
-    /// The peer hasn't agreed to our data channel yet.
-    wants_channel: bool,
-    /// What our last description said.
-    described: Option<Described>,
-    peer_described: bool,
+    negotiation: Descriptions,
     paths: Paths,
-    /// Where the peer can reach us, and how many of these addresses it knows.
+    /// Where the peer can reach us, how many of these addresses it knows, and as what.
     addresses: Vec<Address>,
     announced: usize,
-    /// The peer's addresses that came before its description.
-    held_candidates: Vec<String>,
+    announced_as: String,
     /// There is a way to reach the peer.
     reachable: bool,
     /// Parts of the peer's handshake that came before that. They would be dropped, and the peer
     /// says them again only after seconds.
     held_handshake: VecDeque<Packet>,
-    audio: Vec<Mid>,
     sequence: SeqNo,
     speaking: Speaking,
     rate: Rate,
@@ -162,22 +144,6 @@ struct Address {
     candidate: Candidate,
     /// What the peer is told.
     line: String,
-}
-
-/// Whether an offer asks to connect anew.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Restart {
-    No,
-    Yes,
-}
-
-/// What is needed from a description that was sent.
-#[derive(Debug, PartialEq, Eq)]
-struct Described {
-    /// The name of its first section, which candidates have to give.
-    mid: String,
-    /// Changes when the addresses have to be announced again.
-    ufrag: String,
 }
 
 impl Call {
@@ -200,25 +166,19 @@ impl Call {
             .set_crypto_provider(Arc::new(str0m::crypto::from_feature_flags()))
             .build(now);
         let mut call = Self {
-            role: key.role(),
             link: SignalingLink::new(key, settings.version, now)?,
             rtc,
             connection: Connection::new(now),
             path: None,
             last_received: None,
             cut_off: false,
-            offered: None,
-            wants_offer: None,
-            wants_channel: key.role() == Role::Caller,
-            described: None,
-            peer_described: false,
+            negotiation: Descriptions::new(key.role()),
             paths: Paths::new(now, settings),
             addresses: Vec::new(),
             announced: 0,
-            held_candidates: Vec::new(),
+            announced_as: String::new(),
             reachable: false,
             held_handshake: VecDeque::new(),
-            audio: Vec::new(),
             sequence: SeqNo::default(),
             speaking: Speaking::new()?,
             rate: Rate::new(),
@@ -227,10 +187,7 @@ impl Call {
             media: MediaState::default(),
             events: VecDeque::new(),
         };
-        if call.role == Role::Caller {
-            call.want_offer(Restart::No);
-            call.negotiate(now);
-        }
+        call.negotiate(now);
         Ok(call)
     }
 
@@ -257,7 +214,7 @@ impl Call {
         self.use_found(now);
         if std::mem::take(&mut self.cut_off) {
             // The peer would only find out after a while that the old address is gone.
-            self.want_offer(Restart::Yes);
+            self.negotiation.moved();
         }
         Ok(())
     }
@@ -366,7 +323,7 @@ impl Call {
         if !self.rtc.is_connected() {
             return Ok(());
         }
-        let Some((mid, pt)) = self.outgoing_audio() else {
+        let Some((mid, pt)) = self.negotiation.outgoing_audio(&self.rtc) else {
             return Ok(());
         };
         let silence = [0; FRAME_LEN];
@@ -501,9 +458,8 @@ impl Call {
         if let Some(state) = self.connection.update(now, connected) {
             self.events.push_back(Event::State(state));
         }
-        // Only the caller: both sides notice, and two offers at once would collide.
-        if self.connection.restart(now) && self.role == Role::Caller {
-            self.want_offer(Restart::Yes);
+        if self.connection.restart(now) {
+            self.negotiation.lost();
         }
     }
 
@@ -514,7 +470,7 @@ impl Call {
             }
             // Only what the peer added is announced here.
             str0m::Event::MediaAdded(media) if media.kind == MediaKind::Audio => {
-                self.audio.push(media.mid);
+                self.negotiation.added_audio(media.mid);
             }
             str0m::Event::RtpPacket(packet) => {
                 let time = i64::try_from(packet.time.numer()).unwrap_or(i64::MAX);
@@ -547,150 +503,47 @@ impl Call {
     }
 
     fn handle_message(&mut self, now: Instant, message: Message) {
-        match message {
-            Message::Offer { sdp } => self.handle_offer(now, &sdp),
-            Message::Answer { sdp } => self.handle_answer(now, &sdp),
-            Message::Candidate { sdp, .. } => self.handle_candidate(&sdp),
-            Message::MediaState(media) => self.events.push_back(Event::PeerMedia(media)),
+        if let Message::MediaState(media) = message {
+            self.events.push_back(Event::PeerMedia(media));
+        } else {
+            self.negotiation.handle(&mut self.rtc, message);
+            self.follow_negotiation(now);
         }
     }
 
-    fn handle_offer(&mut self, now: Instant, sdp: &str) {
-        if self.offered.is_some() && self.role == Role::Callee {
-            // Both sides offered at once: the caller answers ours.
-            return;
-        }
-        if self.offered.take().is_some() {
-            // The other half of the rule: ours is forgotten, and made again later.
-            self.audio.retain(|mid| self.rtc.media(*mid).is_some());
-            self.want_offer(Restart::No);
-        }
-        let answer = SdpOffer::from_sdp_string(&sdp::without_candidates(sdp))
-            .map_err(RtcError::from)
-            .and_then(|offer| self.rtc.sdp_api().accept_offer(offer));
-        match answer {
-            Ok(answer) => {
-                self.peer_described = true;
-                let sdp = answer.to_sdp_string();
-                self.describe(now, &sdp, |sdp| Message::Answer { sdp });
-            }
-            Err(e) => tracing::warn!("an offer can't be accepted: {e}"),
-        }
-        self.take_candidates_of(sdp);
-    }
-
-    fn handle_answer(&mut self, now: Instant, sdp: &str) {
-        let Some(offered) = self.offered.take() else {
-            tracing::debug!("an answer to nothing is ignored");
-            return;
-        };
-        let accepted = SdpAnswer::from_sdp_string(&sdp::without_candidates(sdp))
-            .map_err(RtcError::from)
-            .and_then(|answer| self.rtc.sdp_api().accept_answer(offered, answer));
-        match accepted {
-            Ok(()) => {
-                self.peer_described = true;
-                self.wants_channel = false;
-            }
-            Err(e) => tracing::warn!("an answer can't be accepted: {e}"),
-        }
-        self.take_candidates_of(sdp);
-        self.negotiate(now);
-    }
-
-    fn take_candidates_of(&mut self, sdp: &str) {
-        for line in std::mem::take(&mut self.held_candidates) {
-            self.handle_candidate(&line);
-        }
-        for line in sdp::candidates(sdp) {
-            self.handle_candidate(line);
-        }
-    }
-
-    fn handle_candidate(&mut self, line: &str) {
-        if !self.peer_described {
-            if self.held_candidates.len() < MAX_HELD_CANDIDATES {
-                self.held_candidates.push(line.to_owned());
-            }
-            return;
-        }
-        match self.paths.remote(line) {
-            Some(candidate) => self.rtc.add_remote_candidate(candidate),
-            None => tracing::debug!("an address of the peer is of no use"),
-        }
-    }
-
-    fn want_offer(&mut self, restart: Restart) {
-        if self.wants_offer != Some(Restart::Yes) {
-            self.wants_offer = Some(restart);
-        }
-    }
-
-    /// Makes the offer that is wanted, if nothing else is being negotiated; whether it did.
+    /// Makes the offer that is wanted, if there is one and it may be made; whether it did.
     fn negotiate(&mut self, now: Instant) -> bool {
-        // The callee's first offer would collide with the caller's.
-        let may_offer = self.role == Role::Caller || self.peer_described;
-        if self.offered.is_some() || !may_offer {
-            return false;
+        let offered = self.negotiation.negotiate(&mut self.rtc);
+        if offered {
+            self.follow_negotiation(now);
         }
-        let Some(restart) = self.wants_offer.take() else {
-            return false;
-        };
-        let mut changes = self.rtc.sdp_api();
-        if self.wants_channel {
-            changes.add_channel(CHANNEL_LABEL.into());
-        }
-        if self.audio.is_empty() {
-            let stream = Some(STREAM_ID.into());
-            let audio =
-                changes.add_media(MediaKind::Audio, Direction::SendRecv, stream, None, None);
-            self.audio.push(audio);
-        }
-        if restart == Restart::Yes {
-            changes.ice_restart(true);
-        }
-        let Some((offer, offered)) = changes.apply() else {
-            return false;
-        };
-        self.offered = Some(offered);
-        let sdp = offer.to_sdp_string();
-        self.describe(now, &sdp, |sdp| Message::Offer { sdp });
-        true
+        offered
     }
 
-    /// Sends our description, and our addresses if the peer has to hear them again.
-    fn describe(&mut self, now: Instant, sdp: &str, message: impl FnOnce(String) -> Message) {
-        let described = Described {
-            mid: sdp::attribute(sdp, "mid").unwrap_or_default().to_owned(),
-            ufrag: sdp::attribute(sdp, "ice-ufrag")
-                .unwrap_or_default()
-                .to_owned(),
-        };
-        let known = self.described.as_ref().map(|described| &described.ufrag);
-        if known != Some(&described.ufrag) {
-            self.announced = 0;
-        }
-        self.described = Some(described);
-        self.send(now, &message(sdp::without_candidates(sdp)));
+    /// Tells the peer what the negotiation has to say, and tries the addresses it brought.
+    fn follow_negotiation(&mut self, now: Instant) {
         self.announce(now);
+        while let Some(line) = self.negotiation.poll_candidate() {
+            match self.paths.remote(&line) {
+                Some(candidate) => self.rtc.add_remote_candidate(candidate),
+                None => tracing::debug!("an address of the peer is of no use"),
+            }
+        }
     }
 
-    /// Tells the peer the addresses it doesn't know yet.
+    /// Tells the peer the addresses it doesn't know yet, after what they belong to.
     fn announce(&mut self, now: Instant) {
-        let Some(described) = &self.described else {
-            return;
-        };
-        let messages: Vec<Message> = self.addresses[self.announced..]
-            .iter()
-            .map(|address| Message::Candidate {
-                // The peer ignores an address with the tag of an earlier description.
-                sdp: format!("{} ufrag {}", address.line, described.ufrag),
-                mid: described.mid.clone(),
-                mline: 0,
-            })
-            .collect();
-        self.announced = self.addresses.len();
-        for message in messages {
+        if let Some(tag) = self.negotiation.tag() {
+            if self.announced_as != tag {
+                tag.clone_into(&mut self.announced_as);
+                self.announced = 0;
+            }
+            let unknown = &self.addresses[self.announced..];
+            self.negotiation
+                .announce(unknown.iter().map(|address| &address.line[..]));
+            self.announced = self.addresses.len();
+        }
+        while let Some(message) = self.negotiation.poll_message() {
             self.send(now, &message);
         }
     }
@@ -712,17 +565,6 @@ impl Call {
             tracing::warn!("the peer wasn't told what is being sent");
         }
     }
-
-    /// Where the voice goes, and as which type, once the peer takes it.
-    fn outgoing_audio(&self) -> Option<(Mid, Pt)> {
-        self.audio.iter().find_map(|mid| {
-            let media = self.rtc.media(*mid)?;
-            let opus = self.rtc.codec_config().params().iter().find(|params| {
-                params.spec().codec == Codec::Opus && media.remote_pts().contains(&params.pt())
-            })?;
-            media.direction().is_sending().then_some((*mid, opus.pt()))
-        })
-    }
 }
 
 /// Whether a datagram only finds out if an address can be reached: STUN, by RFC 7983.
@@ -738,7 +580,6 @@ fn is_handshake(data: &[u8]) -> bool {
 impl std::fmt::Debug for Call {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Call")
-            .field("role", &self.role)
             .field("state", &self.state())
             .field("media", &self.media)
             .finish_non_exhaustive()

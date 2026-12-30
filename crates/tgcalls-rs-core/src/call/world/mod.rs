@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
 use crate::audio::signals;
-use crate::key::KEY_LEN;
+use crate::key::{KEY_LEN, Role};
 use crate::reflector::Switchboard;
 use crate::server::ServerKind;
 pub(super) use helper::{Datagram, Helper};
