@@ -218,12 +218,16 @@ impl Microphone for Mouth {
     }
 }
 
-/// Something like a voice: the codec protects speech better than other sounds.
+/// Something like a voice, with a pitch that moves: the codec takes a steady one for music,
+/// and only speech is protected against loss.
 fn voice(n: usize) -> i16 {
-    let turns = n as f32 * 140.0 / SAMPLE_RATE as f32;
-    let buzz: f32 = (1..=20_u8)
-        .map(f32::from)
-        .map(|harmonic| (turns * harmonic * std::f32::consts::TAU).sin() / harmonic)
+    let turns = |frequency: f64| {
+        (n as f64 * frequency / f64::from(SAMPLE_RATE)).fract() * std::f64::consts::TAU
+    };
+    let pitch = turns(140.0) + turns(2.0).sin() * 7.5;
+    let buzz: f64 = (1..=20_u8)
+        .map(f64::from)
+        .map(|harmonic| (pitch * harmonic).sin() / harmonic)
         .sum();
     (buzz * 5000.0) as i16
 }
