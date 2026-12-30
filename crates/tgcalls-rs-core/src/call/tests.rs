@@ -502,6 +502,18 @@ fn debug_output_has_no_secrets() {
 }
 
 #[test]
+fn lost_checks_hold_a_call_up_only_for_a_moment() {
+    for version in KINDS {
+        let mut world = World::new(&speaking(version));
+        world.lost_first = [3, 3];
+        world.add_host(0);
+        world.add_host(1);
+        world.run(SECOND * 3 / 2);
+        assert!(world.both_hear(), "{version}: {:?}", world.levels());
+    }
+}
+
+#[test]
 fn a_connection_takes_no_longer_than_it_has_to() {
     // Which of the peers' first packets come too early depends on the moment.
     for wait in 0..8 {

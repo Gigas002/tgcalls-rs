@@ -5,6 +5,7 @@
 //! each, call [`Call::poll`] until it returns [`Output::Timeout`].
 
 mod connection;
+mod handshake;
 mod negotiation;
 mod paths;
 mod pulse;
@@ -46,6 +47,9 @@ mod world;
 
 /// The number of the header extension that says which stream a packet belongs to.
 const MID_EXTENSION: u8 = 4;
+/// How soon an address is tried a second time; the wait doubles from there. As WebRTC does while
+/// it isn't connected: on a bad network most of the wait for a connection was for these.
+const CHECK_AGAIN_AFTER: Duration = Duration::from_millis(50);
 const STATS_INTERVAL: Duration = Duration::from_secs(1);
 /// How often the peer hears how much of its sound gets lost, so it can protect it. WebRTC
 /// takes 5 s, in which a call is hard to understand.
@@ -161,7 +165,8 @@ impl Call {
             .set_rtp_mode(true)
             .set_stats_interval(Some(STATS_INTERVAL))
             .set_rtcp_report_interval_audio(REPORT_INTERVAL)
-            .set_crypto_provider(Arc::new(str0m::crypto::from_feature_flags()));
+            .set_crypto_provider(Arc::new(handshake::crypto()));
+        config.set_initial_stun_rto(CHECK_AGAIN_AFTER);
         if settings.version.has_descriptions() {
             config = config.set_extension(MID_EXTENSION, Extension::RtpMid);
         }

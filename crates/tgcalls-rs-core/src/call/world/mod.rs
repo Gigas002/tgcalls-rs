@@ -154,6 +154,8 @@ pub(super) struct World {
     pub(super) loss: u64,
     pub(super) signaling_loss: u64,
     pub(super) cut: bool,
+    /// How many packets of each side get lost before the first gets through.
+    pub(super) lost_first: [usize; 2],
     /// How many bits each side has sent.
     pub(super) bits: [u32; 2],
     /// How many bits per second each side can send, if there is a limit.
@@ -190,6 +192,7 @@ impl World {
             loss: 0,
             signaling_loss: 0,
             cut: false,
+            lost_first: [0; 2],
             bits: [0; 2],
             bandwidth: None,
             free: [now; 2],
@@ -243,6 +246,14 @@ impl World {
 
     fn lost(&mut self) -> bool {
         self.chance(self.loss) || self.cut
+    }
+
+    /// Whether it is one of a side's first packets, which don't get through.
+    fn too_soon(&mut self, side: usize) -> bool {
+        let left = &mut self.lost_first[side];
+        let lost = *left > 0;
+        *left = left.saturating_sub(1);
+        lost
     }
 
     /// How long a packet of a side waits for its link; `None` if it doesn't get in.
@@ -335,7 +346,8 @@ impl World {
                     if media && sender.stops && sender.call.media.muted {
                         continue;
                     }
-                    let Some(wait) = self.wait(side, &packet).filter(|_| !self.lost()) else {
+                    let lost = self.too_soon(side) || self.lost();
+                    let Some(wait) = self.wait(side, &packet).filter(|_| !lost) else {
                         continue;
                     };
                     for (to, packet) in self.route(side, packet) {

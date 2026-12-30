@@ -21,6 +21,7 @@ clap = { version = "4", default-features = false, features = ["derive", "error-c
 constant_time_eq = "0.6"
 ctr = "0.10"
 dcsctp = "0.1"
+dimpl = { version = "0.9", default-features = false, features = ["rust-crypto"] }
 flate2 = "1"
 getrandom = "0.4"
 opus-pure = "0.2"

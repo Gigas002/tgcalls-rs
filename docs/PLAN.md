@@ -143,7 +143,7 @@ runs before a push.
 - [x] 3.2 8.0.0, 9.0.0, 12.0.0 and 13.0.0: channels negotiated without SDP; test: calls
       with tgcalls itself, built for this.
 - [x] 3.3 7.0.0: signaling without acknowledgements.
-- [ ] 3.4 A handshake that doesn't wait a second for each packet that gets lost; measured.
+- [x] 3.4 A handshake that doesn't wait a second for each packet that gets lost; measured.
 - [ ] 3.5 What the server may ask for in `phoneCall.custom_parameters`: encryption without DTLS
       (`network_use_mtproto`), signaling framed another way (`network_kcp_experiment`,
       `network_signaling_nosctp`).
@@ -216,3 +216,5 @@ runs before a push.
       WebRTC) in every version and both roles: muting, outages, a change of address, 10% loss,
       30% loss of signaling
 - [x] 3.3 7.0.0: the same calls, without a loss of signaling, which nothing makes up for there
+- [x] 3.4: at 10% loss, 99 of 100 calls between two of ours connect within 1.4 s, from 4.3 s
+      before; with OpenSSL at the other end some still take 1 s or 3 s

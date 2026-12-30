@@ -430,3 +430,25 @@ of a few seconds tgcalls never came back. Found by calling tgcalls itself. **Alt
 new credentials only for a new address (then the peer still needs its 2.5 to 7 s to leave the
 old one, so nothing is won). **Cost**: against tgcalls, a side that moves is heard again
 after 2 to 7 s in these versions, and after 0.3 s in 10.0.0 and 11.0.0, which can restart.
+
+## 2026-12-30 A DTLS provider of our own, over the same `dimpl`
+
+**Decision**: `dimpl`, which `str0m` uses for DTLS, is a direct dependency, and a provider of
+ours sets it up: what gets lost of a handshake is sent again after 100 ms instead of 1 s.
+Addresses are checked again after 50 ms instead of 250 ms. Both waits double each time.
+**Why**: `str0m` has no setting for the first, and a handshake is several datagrams that must
+all arrive. Measured in the simulation, 200 calls each, until both sides hear the other:
+
+| Network, one way | Half of the calls | 90% | 99% |
+| ---------------- | ----------------- | --- | --- |
+| 5% loss, 30 ms | 0.82 s, now 0.86 s | 1.56 s, now 0.92 s | 2.82 s, now 1.06 s |
+| 10% loss, 30 ms | 0.94 s, now 0.86 s | 2.32 s, now 1.02 s | 4.28 s, now 1.42 s |
+| 10% loss, 150 ms | 1.66 s, now 1.66 s | 2.66 s, now 2.06 s | 8.66 s, now 2.86 s |
+| 20% loss, 30 ms | 1.50 s, now 0.90 s | 4.10 s, now 1.44 s | 10.1 s, now 3.24 s |
+
+libwebrtc does the same with BoringSSL (50 ms, or twice the round trip), but not with OpenSSL,
+which Telegram Desktop has: it sends again after 1 s and 3 s, whatever we do. Of 56 calls with
+it at 10% loss, 45 connected within 0.6 s, 8 after 1 s, 2 after 3 s and one not in 6 s, the
+length of the test. **Alternatives**: `str0m`'s provider. **Cost**: 100 lines, and
+`dimpl` has to be of the major that `str0m` uses, or nothing compiles; on a slow network a
+handshake may be sent twice, 1.3 kB.
