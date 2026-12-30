@@ -9,7 +9,6 @@ repository.workspace = true
 
 [features]
 default = []
-extra = []
 
 [dependencies]
 aes.workspace = true

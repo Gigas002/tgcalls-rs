@@ -15,7 +15,6 @@ tracing.workspace = true
 
 [features]
 default = []
-extra = ["tgcalls-rs-core/extra"]
 
 [lints]
 workspace = true

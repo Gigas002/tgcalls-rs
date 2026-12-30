@@ -19,7 +19,6 @@ tempfile.workspace = true
 
 [features]
 default = []
-extra = ["tgcalls-rs-app/extra"]
 
 [lints]
 workspace = true
