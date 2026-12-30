@@ -31,7 +31,7 @@ use crate::signaling::{MediaState, Message, SignalingLink};
 use crate::version::Version;
 use crate::{Error, Result};
 use connection::Connection;
-use negotiation::{CHANNEL_LABEL, Descriptions};
+use negotiation::{CHANNEL_LABEL, Negotiation};
 use paths::Paths;
 use pulse::Pulse;
 use rate::Rate;
@@ -114,7 +114,7 @@ pub struct Call {
     opened: bool,
     /// It was, and has no address any more.
     cut_off: bool,
-    negotiation: Descriptions,
+    negotiation: Box<dyn Negotiation>,
     paths: Paths,
     /// Where the peer can reach us, how many of these addresses it knows, and as what.
     addresses: Vec<Address>,
@@ -152,18 +152,21 @@ impl Call {
     ///
     /// [`Error::Channel`] or [`Error::Audio`] if its parts can't be set up.
     pub fn new(key: &CallKey, settings: &Settings, now: Instant) -> Result<Self> {
-        let rtc = Rtc::builder()
+        let mut config = Rtc::builder()
             .clear_codecs()
             .enable_opus(true, false)
             // The others are for estimates of the bandwidth, which cost a voice call a quarter
             // of what it sends: twelve bytes in each packet, and reports on the peer's packets.
             .clear_extension_map()
-            .set_extension(MID_EXTENSION, Extension::RtpMid)
             .set_rtp_mode(true)
             .set_stats_interval(Some(STATS_INTERVAL))
             .set_rtcp_report_interval_audio(REPORT_INTERVAL)
-            .set_crypto_provider(Arc::new(str0m::crypto::from_feature_flags()))
-            .build(now);
+            .set_crypto_provider(Arc::new(str0m::crypto::from_feature_flags()));
+        if settings.version.has_descriptions() {
+            config = config.set_extension(MID_EXTENSION, Extension::RtpMid);
+        }
+        let mut rtc = config.build(now);
+        let negotiation = negotiation::begin(settings.version, key.role(), &mut rtc);
         let mut call = Self {
             link: SignalingLink::new(key, settings.version, now)?,
             rtc,
@@ -171,7 +174,7 @@ impl Call {
             pulse: Pulse::new(now),
             opened: false,
             cut_off: false,
-            negotiation: Descriptions::new(key.role()),
+            negotiation,
             paths: Paths::new(now, settings),
             addresses: Vec::new(),
             announced: 0,
@@ -552,9 +555,9 @@ impl Call {
                 tag.clone_into(&mut self.announced_as);
                 self.announced = 0;
             }
-            let unknown = &self.addresses[self.announced..];
-            self.negotiation
-                .announce(unknown.iter().map(|address| &address.line[..]));
+            let unknown = self.addresses[self.announced..].iter();
+            let lines: Vec<&str> = unknown.map(|address| &address.line[..]).collect();
+            self.negotiation.announce(&lines);
             self.announced = self.addresses.len();
         }
         while let Some(message) = self.negotiation.poll_message() {

@@ -14,5 +14,6 @@ May depend on: no workspace crate ([crates/README.md](../README.md)).
   how packets arrive; with the feature `audio-processing`, what cleans a microphone's sound.
 - [`reflector`](src/reflector/mod.rs), [`server`](src/server/mod.rs): Telegram's relays, and
   the servers a call is told of.
-- [`call`](src/call/mod.rs): a private call as a whole, version 11.0.0 of the protocol: give
-  it packets, signaling, sound and the time, and `poll` what it wants done.
+- [`call`](src/call/mod.rs): a private call as a whole, in any of the
+  [`version`](src/version/mod.rs)s of the protocol: give it packets, signaling, sound and the
+  time, and `poll` what it wants done.

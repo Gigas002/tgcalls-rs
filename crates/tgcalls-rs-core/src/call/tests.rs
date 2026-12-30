@@ -23,6 +23,9 @@ fn two_peers_hear_each_other() {
     }
 }
 
+/// One version for each way to negotiate.
+const KINDS: [Version; 2] = [Version::V11, Version::V13];
+
 /// Straight to the peer, with this version of the protocol.
 fn speaking(version: Version) -> Settings {
     Settings {
@@ -59,12 +62,14 @@ fn every_version_connects_when_signaling_gets_lost() {
 
 #[test]
 fn a_call_waits_and_does_not_spin() {
-    let mut world = World::with_hosts();
-    world.run(SECOND * 5);
-    world.inputs = 0;
-    world.run(SECOND * 10);
-    // 500 frames each way are recorded and received; the rest is reports and checks.
-    assert!(world.inputs < 4000, "{}", world.inputs);
+    for version in KINDS {
+        let mut world = World::with(&speaking(version));
+        world.run(SECOND * 5);
+        world.inputs = 0;
+        world.run(SECOND * 10);
+        // 500 frames each way are recorded and received; the rest is reports and checks.
+        assert!(world.inputs < 4000, "{}", world.inputs);
+    }
 }
 
 #[test]
@@ -132,46 +137,78 @@ fn addresses_found_late_are_announced() {
 
 #[test]
 fn a_muted_peer_sends_silence_and_says_so() {
-    let mut world = World::with_hosts();
+    for version in KINDS {
+        let mut world = World::with(&speaking(version));
+        world.run(SECOND * 4);
+        assert_eq!(world.sides[1].peer_media(), Some(MediaState::default()));
+        world.sides[0].call.set_muted(true);
+        world.collect(0);
+        world.run(SECOND * 6);
+        let [callee, caller] = world.levels();
+        assert!(caller < 100 && callee > 5000, "{:?}", world.levels());
+        assert!(world.sides[1].peer_media().unwrap().muted);
+        assert_eq!(world.states(), [[State::Connected], [State::Connected]]);
+        world.sides[0].call.set_muted(false);
+        world.collect(0);
+        world.run(SECOND);
+        assert!(world.both_hear());
+        assert!(!world.sides[1].peer_media().unwrap().muted);
+    }
+}
+
+/// Then only the checks of the connection say that it is still there.
+#[test]
+fn a_muted_peer_may_send_nothing() {
+    let mut world = World::with(&speaking(Version::V13));
     world.run(SECOND * 4);
-    assert_eq!(world.sides[1].peer_media(), Some(MediaState::default()));
     world.sides[0].call.set_muted(true);
+    world.sides[0].stops = true;
     world.collect(0);
-    world.run(SECOND * 6);
-    let [callee, caller] = world.levels();
-    assert!(caller < 100 && callee > 5000, "{:?}", world.levels());
-    assert!(world.sides[1].peer_media().unwrap().muted);
+    world.loss = 10;
+    world.run(SECOND * 60);
     assert_eq!(world.states(), [[State::Connected], [State::Connected]]);
-    world.sides[0].call.set_muted(false);
-    world.collect(0);
-    world.run(SECOND);
-    assert!(world.both_hear());
-    assert!(!world.sides[1].peer_media().unwrap().muted);
+    world.cut = true;
+    world.run(SECOND * 8);
+    let lost = [State::Connected, State::Reconnecting];
+    assert_eq!(world.states(), [lost, lost]);
+}
+
+#[test]
+fn a_peer_without_a_microphone_is_connected() {
+    let mut world = World::new(&speaking(Version::V13));
+    world.sides[0].call.set_muted(true);
+    world.sides[0].stops = true;
+    world.add_host(0);
+    world.add_host(1);
+    world.run(SECOND * 30);
+    assert_eq!(world.states(), [[State::Connected], [State::Connected]]);
 }
 
 #[test]
 fn a_call_recovers_from_an_outage() {
-    let mut world = World::with_hosts();
-    world.run(SECOND * 5);
-    world.cut = true;
-    world.run(SECOND * 12);
-    let lost = [State::Connected, State::Reconnecting];
-    assert_eq!(world.states(), [lost, lost]);
-    world.cut = false;
-    world.run(SECOND * 8);
-    let back = [State::Connected, State::Reconnecting, State::Connected];
-    assert_eq!(world.states(), [back, back]);
-    assert!(world.both_hear(), "{:?}", world.levels());
+    for version in KINDS {
+        let mut world = World::with(&speaking(version));
+        world.run(SECOND * 5);
+        world.cut = true;
+        world.run(SECOND * 12);
+        let lost = [State::Connected, State::Reconnecting];
+        assert_eq!(world.states(), [lost, lost]);
+        world.cut = false;
+        world.run(SECOND * 8);
+        let back = [State::Connected, State::Reconnecting, State::Connected];
+        assert_eq!(world.states(), [back, back]);
+        assert!(world.both_hear(), "{:?}", world.levels());
+    }
 }
 
 #[test]
 fn a_call_goes_on_in_another_network() {
-    for side in [0, 1] {
-        let mut world = World::with_hosts();
+    for (version, side) in KINDS.into_iter().flat_map(|kind| [(kind, 0), (kind, 1)]) {
+        let mut world = World::with(&speaking(version));
         world.run(SECOND * 5);
         world.move_host(side, SocketAddr::from(([10, 0, 1, 2], 5000)));
         world.run(SECOND);
-        assert!(world.both_hear(), "{side}: {:?}", world.levels());
+        assert!(world.both_hear(), "{version}, {side}: {:?}", world.levels());
         world.run(SECOND * 10);
         // Too short to bother the user with.
         assert_eq!(world.states(), [[State::Connected], [State::Connected]]);
@@ -180,39 +217,45 @@ fn a_call_goes_on_in_another_network() {
 
 #[test]
 fn a_call_goes_on_after_a_while_without_a_network() {
-    let mut world = World::with_hosts();
-    world.run(SECOND * 5);
-    let nowhere = SocketAddr::from(([0, 0, 0, 0], 0));
-    let old = std::mem::replace(&mut world.sides[1].address, nowhere);
-    world.sides[1].call.remove_host(old);
-    world.collect(1);
-    world.run(SECOND * 10);
-    let lost = [State::Connected, State::Reconnecting];
-    assert_eq!(world.states(), [lost, lost]);
-    world.move_host(1, SocketAddr::from(([10, 0, 1, 2], 5000)));
-    world.run(SECOND * 2);
-    assert!(world.both_hear(), "{:?}", world.levels());
+    for version in KINDS {
+        let mut world = World::with(&speaking(version));
+        world.run(SECOND * 5);
+        let nowhere = SocketAddr::from(([0, 0, 0, 0], 0));
+        let old = std::mem::replace(&mut world.sides[1].address, nowhere);
+        world.sides[1].call.remove_host(old);
+        world.collect(1);
+        world.run(SECOND * 10);
+        let lost = [State::Connected, State::Reconnecting];
+        assert_eq!(world.states(), [lost, lost]);
+        world.move_host(1, SocketAddr::from(([10, 0, 1, 2], 5000)));
+        world.run(SECOND * 2);
+        assert!(world.both_hear(), "{:?}", world.levels());
+    }
 }
 
 /// An old address that nobody took back: the peer has to find out by itself.
 #[test]
 fn a_dead_address_is_given_up() {
-    let mut world = World::with_hosts();
-    world.run(SECOND * 5);
-    world.sides[1].address = SocketAddr::from(([10, 0, 1, 2], 5000));
-    world.add_host(1);
-    world.run(SECOND * 7);
-    assert!(world.both_hear(), "{:?}", world.levels());
+    for version in KINDS {
+        let mut world = World::with(&speaking(version));
+        world.run(SECOND * 5);
+        world.sides[1].address = SocketAddr::from(([10, 0, 1, 2], 5000));
+        world.add_host(1);
+        world.run(SECOND * 7);
+        assert!(world.both_hear(), "{:?}", world.levels());
+    }
 }
 
 #[test]
 fn a_lost_call_fails_and_stays_quiet() {
-    let mut world = World::with_hosts();
-    world.run(SECOND * 5);
-    world.cut = true;
-    world.run(SECOND * 30);
-    let expected = [State::Connected, State::Reconnecting, State::Failed];
-    assert_eq!(world.states(), [expected, expected]);
+    for version in KINDS {
+        let mut world = World::with(&speaking(version));
+        world.run(SECOND * 5);
+        world.cut = true;
+        world.run(SECOND * 30);
+        let expected = [State::Connected, State::Reconnecting, State::Failed];
+        assert_eq!(world.states(), [expected, expected]);
+    }
 }
 
 #[test]
@@ -225,30 +268,32 @@ fn a_call_nobody_answers_fails() {
 
 #[test]
 fn packets_of_strangers_change_nothing() {
-    let mut world = World::with_hosts();
-    world.run(SECOND * 5);
-    let address = world.sides[0].address;
-    let peer = world.sides[1].address;
-    let stranger = SocketAddr::from(([10, 0, 0, 66], 6666));
-    let mut contents: Vec<Vec<u8>> = (0..=255_u8).map(|first| vec![first; 60]).collect();
-    contents.extend([vec![], vec![0x80], vec![0; 1500], vec![22, 254, 253]]);
-    for data in contents {
-        for source in [peer, stranger] {
-            let packet = Packet {
-                source,
-                destination: address,
-                transport: Transport::Udp,
-                data: data.clone(),
-            };
-            world.sides[0].call.receive_packet(world.now, &packet);
+    for version in KINDS {
+        let mut world = World::with(&speaking(version));
+        world.run(SECOND * 5);
+        let address = world.sides[0].address;
+        let peer = world.sides[1].address;
+        let stranger = SocketAddr::from(([10, 0, 0, 66], 6666));
+        let mut contents: Vec<Vec<u8>> = (0..=255_u8).map(|first| vec![first; 60]).collect();
+        contents.extend([vec![], vec![0x80], vec![0; 1500], vec![22, 254, 253]]);
+        for data in contents {
+            for source in [peer, stranger] {
+                let packet = Packet {
+                    source,
+                    destination: address,
+                    transport: Transport::Udp,
+                    data: data.clone(),
+                };
+                world.sides[0].call.receive_packet(world.now, &packet);
+                world.collect(0);
+            }
+            world.sides[0].call.receive_signaling(world.now, &data);
             world.collect(0);
         }
-        world.sides[0].call.receive_signaling(world.now, &data);
-        world.collect(0);
+        world.run(SECOND * 5);
+        assert_eq!(world.states(), [[State::Connected], [State::Connected]]);
+        assert!(world.both_hear());
     }
-    world.run(SECOND * 5);
-    assert_eq!(world.states(), [[State::Connected], [State::Connected]]);
-    assert!(world.both_hear());
 }
 
 /// A peer that says what a test wants, and a call that listens.
@@ -652,7 +697,8 @@ fn a_call_goes_on_when_its_relay_fails() {
     world.run(SECOND * 5);
     world.relays.remove(0);
     world.run(SECOND * 8);
-    // It was the one in use.
+    // It was the one in use, but too short to bother the user with.
+    assert_eq!(world.states(), [[State::Connected], [State::Connected]]);
     assert!(world.both_hear(), "{:?}", world.levels());
 }
 

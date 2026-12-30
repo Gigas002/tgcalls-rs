@@ -417,3 +417,16 @@ the settings of WebRTC's voice engine, behind the feature `audio-processing`, of
 whose system does this (PipeWire can) needs none of it. **Alternatives**:
 `webrtc-audio-processing` (C++); `aec3` (the echo only); `nnnoiseless` (noise only).
 **Cost**: 12 more crates with `unsafe` in the SIMD parts; 0.8% of a processor core.
+
+## 2026-12-30 Addresses are tried again instead of an ICE restart
+
+**Decision**: in the versions that negotiate streams, the credentials a side connects with
+never change during a call. A connection that is lost, or a way that goes silent while the
+peer is heard another way, makes a side check all addresses again by itself. **Why**: new
+credentials are WebRTC's way to say that a side has moved, and the message to say so exists;
+but libwebrtc doesn't take them for an address that it uses already ("A selected connection
+exists. Skip creating connection") and refuses the checks that carry them, so after an outage
+of a few seconds tgcalls never came back. Found by calling tgcalls itself. **Alternatives**:
+new credentials only for a new address (then the peer still needs its 2.5 to 7 s to leave the
+old one, so nothing is won). **Cost**: against tgcalls, a side that moves is heard again
+after 2 to 7 s in these versions, and after 0.3 s in 10.0.0 and 11.0.0, which can restart.

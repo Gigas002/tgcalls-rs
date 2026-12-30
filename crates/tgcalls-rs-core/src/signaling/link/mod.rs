@@ -37,8 +37,8 @@ impl SignalingLink {
     /// [`Error::Channel`](crate::Error::Channel) if the channel can't be opened.
     pub fn new(key: &CallKey, version: Version, now: Instant) -> Result<Self> {
         let carrier = match version {
-            Version::V10 => Carrier::Acked(AckedChannel::new(key)),
-            Version::V11 => Carrier::Sctp(
+            Version::V8 | Version::V9 | Version::V10 => Carrier::Acked(AckedChannel::new(key)),
+            Version::V11 | Version::V12 | Version::V13 => Carrier::Sctp(
                 PacketCipher::new(key, Channel::Signaling),
                 Box::new(SctpChannel::new(key.role(), now)?),
             ),

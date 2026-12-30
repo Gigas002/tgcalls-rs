@@ -26,6 +26,8 @@ pub(super) struct Side {
     /// The loudest sample of each of the last frames, over a syllable.
     pub(super) levels: VecDeque<i16>,
     recorded: usize,
+    /// It sends no sound and no reports while it is muted, as tgcalls does in some versions.
+    pub(super) stops: bool,
     /// When its user heard something first.
     pub(super) heard: Option<Instant>,
 }
@@ -45,6 +47,7 @@ impl Side {
             events: Vec::new(),
             levels: VecDeque::new(),
             recorded: 0,
+            stops: false,
             heard: None,
         }
     }
@@ -326,6 +329,12 @@ impl World {
                     }
                 }
                 Output::Packet(packet) => {
+                    let sender = &self.sides[side];
+                    // RTP and RTCP, by RFC 7983.
+                    let media = matches!(packet.data.first(), Some(128..=191));
+                    if media && sender.stops && sender.call.media.muted {
+                        continue;
+                    }
                     let Some(wait) = self.wait(side, &packet).filter(|_| !self.lost()) else {
                         continue;
                     };

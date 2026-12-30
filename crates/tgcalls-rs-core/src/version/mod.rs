@@ -13,24 +13,48 @@ mod tests;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum Version {
+    /// The streams are negotiated one by one, in messages that are acknowledged one by one.
+    V8,
+    /// The same as 8.0.0.
+    V9,
     /// WebRTC's session descriptions, in messages that are acknowledged one by one.
     V10,
     /// The same over SCTP, compressed: what Telegram's apps use.
     #[default]
     V11,
+    /// The streams are negotiated as in 8.0.0, the messages travel as in 11.0.0.
+    V12,
+    /// The same as 12.0.0.
+    V13,
 }
 
 /// The versions a call can use, newest first.
-pub const SUPPORTED_VERSIONS: [Version; 2] = [Version::V11, Version::V10];
+pub const SUPPORTED_VERSIONS: [Version; 6] = [
+    Version::V13,
+    Version::V12,
+    Version::V11,
+    Version::V10,
+    Version::V9,
+    Version::V8,
+];
 
 impl Version {
     /// Its name in Telegram's API.
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::V8 => "8.0.0",
+            Self::V9 => "9.0.0",
             Self::V10 => "10.0.0",
             Self::V11 => "11.0.0",
+            Self::V12 => "12.0.0",
+            Self::V13 => "13.0.0",
         }
+    }
+
+    /// Whether the peers send each other session descriptions.
+    pub(crate) fn has_descriptions(self) -> bool {
+        matches!(self, Self::V10 | Self::V11)
     }
 }
 

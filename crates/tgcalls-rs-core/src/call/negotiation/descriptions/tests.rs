@@ -31,12 +31,12 @@ fn addresses_of_the_peer_wait_for_its_description() {
 #[test]
 fn addresses_are_told_with_what_they_belong_to() {
     let mut caller = Descriptions::new(Role::Caller);
-    caller.announce(["candidate:1"].into_iter());
+    caller.announce(&["candidate:1"]);
     assert_eq!(caller.tag(), None);
     assert_eq!(caller.poll_message(), None);
     caller.negotiate(&mut rtc());
     let tag = caller.tag().unwrap().to_owned();
-    caller.announce(["candidate:1"].into_iter());
+    caller.announce(&["candidate:1"]);
     assert!(matches!(caller.poll_message(), Some(Message::Offer { .. })));
     let Some(Message::Candidate { sdp, .. }) = caller.poll_message() else {
         panic!("the address is missing");

@@ -7,7 +7,7 @@ use str0m::format::Codec;
 use str0m::media::{Direction, MediaKind, Mid, Pt};
 use str0m::{Rtc, RtcError};
 
-use super::{CHANNEL_LABEL, MAX_HELD_CANDIDATES, Restart, sdp};
+use super::{CHANNEL_LABEL, MAX_HELD_CANDIDATES, Negotiation, sdp};
 use crate::key::Role;
 use crate::signaling::Message;
 
@@ -17,9 +17,8 @@ mod tests;
 /// The name of our streams.
 const STREAM_ID: &str = "0";
 
-/// One side of the negotiation. Its methods take in what happens and change the connection;
-/// what to tell the peer and where to find it are read from the `poll` ones.
-pub(in crate::call) struct Descriptions {
+/// One side of the negotiation.
+pub(super) struct Descriptions {
     role: Role,
     /// Our offer that has no answer yet.
     offered: Option<SdpPendingOffer>,
@@ -46,9 +45,16 @@ struct Described {
     ufrag: String,
 }
 
+/// Whether an offer asks to connect anew.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Restart {
+    No,
+    Yes,
+}
+
 impl Descriptions {
     /// The caller's side has something to say at once.
-    pub(in crate::call) fn new(role: Role) -> Self {
+    pub(super) fn new(role: Role) -> Self {
         Self {
             role,
             offered: None,
@@ -59,50 +65,6 @@ impl Descriptions {
             audio: Vec::new(),
             messages: VecDeque::new(),
             candidates: VecDeque::new(),
-        }
-    }
-
-    /// The next message for the peer.
-    pub(in crate::call) fn poll_message(&mut self) -> Option<Message> {
-        self.messages.pop_front()
-    }
-
-    /// The next address of the peer, once they can be used.
-    pub(in crate::call) fn poll_candidate(&mut self) -> Option<String> {
-        if !self.peer_described {
-            return None;
-        }
-        self.candidates.pop_front()
-    }
-
-    /// What our addresses belong to, once they may be told. When it changes, the peer has to
-    /// hear them again.
-    pub(in crate::call) fn tag(&self) -> Option<&str> {
-        self.described
-            .as_ref()
-            .map(|described| &described.ufrag[..])
-    }
-
-    /// Tells the peer addresses of ours.
-    pub(in crate::call) fn announce<'a>(&mut self, lines: impl Iterator<Item = &'a str>) {
-        let Some(described) = &self.described else {
-            return;
-        };
-        self.messages.extend(lines.map(|line| Message::Candidate {
-            // The peer ignores an address with the tag of an earlier description.
-            sdp: format!("{line} ufrag {}", described.ufrag),
-            mid: described.mid.clone(),
-            mline: 0,
-        }));
-    }
-
-    /// Takes a message of the peer that is about this.
-    pub(in crate::call) fn handle(&mut self, rtc: &mut Rtc, message: Message) {
-        match message {
-            Message::Offer { sdp } => self.handle_offer(rtc, &sdp),
-            Message::Answer { sdp } => self.handle_answer(rtc, &sdp),
-            Message::Candidate { sdp, .. } => self.hold_candidate(&sdp),
-            _ => tracing::debug!("a message of another version is ignored"),
         }
     }
 
@@ -161,32 +123,80 @@ impl Descriptions {
         }
     }
 
-    /// The peer added a stream.
-    pub(in crate::call) fn added_audio(&mut self, mid: Mid) {
-        self.audio.push(mid);
-    }
-
-    /// This device has another address: only this side knows that the connection is gone.
-    pub(in crate::call) fn moved(&mut self) {
-        self.want_offer(Restart::Yes);
-    }
-
-    /// The connection is lost. Only the caller offers to connect anew: both sides notice, and
-    /// two offers at once would collide.
-    pub(in crate::call) fn lost(&mut self) {
-        if self.role == Role::Caller {
-            self.want_offer(Restart::Yes);
-        }
-    }
-
     fn want_offer(&mut self, restart: Restart) {
         if self.wants_offer != Some(Restart::Yes) {
             self.wants_offer = Some(restart);
         }
     }
 
-    /// Makes the offer that is wanted, if nothing else is being negotiated; whether it did.
-    pub(in crate::call) fn negotiate(&mut self, rtc: &mut Rtc) -> bool {
+    /// Sends our description.
+    fn describe(&mut self, sdp: &str, message: impl FnOnce(String) -> Message) {
+        let value = |name| sdp::attribute(sdp, name).unwrap_or_default().to_owned();
+        self.described = Some(Described {
+            mid: value("mid"),
+            ufrag: value("ice-ufrag"),
+        });
+        self.messages
+            .push_back(message(sdp::without_candidates(sdp)));
+    }
+}
+
+impl Negotiation for Descriptions {
+    fn poll_message(&mut self) -> Option<Message> {
+        self.messages.pop_front()
+    }
+
+    fn poll_candidate(&mut self) -> Option<String> {
+        if !self.peer_described {
+            return None;
+        }
+        self.candidates.pop_front()
+    }
+
+    fn tag(&self) -> Option<&str> {
+        self.described
+            .as_ref()
+            .map(|described| &described.ufrag[..])
+    }
+
+    fn announce(&mut self, lines: &[&str]) {
+        let Some(described) = &self.described else {
+            return;
+        };
+        self.messages
+            .extend(lines.iter().map(|line| Message::Candidate {
+                // The peer ignores an address with the tag of an earlier description.
+                sdp: format!("{line} ufrag {}", described.ufrag),
+                mid: described.mid.clone(),
+                mline: 0,
+            }));
+    }
+
+    fn handle(&mut self, rtc: &mut Rtc, message: Message) {
+        match message {
+            Message::Offer { sdp } => self.handle_offer(rtc, &sdp),
+            Message::Answer { sdp } => self.handle_answer(rtc, &sdp),
+            Message::Candidate { sdp, .. } => self.hold_candidate(&sdp),
+            _ => tracing::debug!("a message of another version is ignored"),
+        }
+    }
+
+    fn added_audio(&mut self, mid: Mid) {
+        self.audio.push(mid);
+    }
+
+    fn moved(&mut self) {
+        self.want_offer(Restart::Yes);
+    }
+
+    fn lost(&mut self) {
+        // Two offers at once would collide.
+        if self.role == Role::Caller {
+            self.want_offer(Restart::Yes);
+        }
+    }
+
+    fn negotiate(&mut self, rtc: &mut Rtc) -> bool {
         // The callee's first offer would collide with the caller's.
         let may_offer = self.role == Role::Caller || self.peer_described;
         if self.offered.is_some() || !may_offer {
@@ -217,19 +227,7 @@ impl Descriptions {
         true
     }
 
-    /// Sends our description.
-    fn describe(&mut self, sdp: &str, message: impl FnOnce(String) -> Message) {
-        let value = |name| sdp::attribute(sdp, name).unwrap_or_default().to_owned();
-        self.described = Some(Described {
-            mid: value("mid"),
-            ufrag: value("ice-ufrag"),
-        });
-        self.messages
-            .push_back(message(sdp::without_candidates(sdp)));
-    }
-
-    /// Where the voice goes, and as which type, once the peer takes it.
-    pub(in crate::call) fn outgoing_audio(&self, rtc: &Rtc) -> Option<(Mid, Pt)> {
+    fn outgoing_audio(&self, rtc: &Rtc) -> Option<(Mid, Pt)> {
         self.audio.iter().find_map(|mid| {
             let media = rtc.media(*mid)?;
             let opus = rtc.codec_config().params().iter().find(|params| {
