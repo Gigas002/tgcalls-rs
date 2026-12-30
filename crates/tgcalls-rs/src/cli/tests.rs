@@ -49,6 +49,13 @@ fn a_call_is_in_the_version_asked_for() {
 }
 
 #[test]
+fn a_call_does_what_the_server_asks_for() {
+    let json = r#"{"network_use_mtproto": true, "audio_dred": false}"#;
+    let trial = Trial::from(&call(&["--parameters", json]).unwrap());
+    assert!(trial.parameters.without_handshake);
+}
+
+#[test]
 fn flags_make_the_network_worse() {
     let args = ["--loss", "12.5", "--delay", "80", "--signaling-loss", "50%"];
     let trial = Trial::from(&call(&args).unwrap());
@@ -67,6 +74,8 @@ fn nonsense_is_refused() {
         ["--seconds", "0"],
         ["--relay", "smoke"],
         ["--protocol", "2.7.7"],
+        ["--parameters", r#"{"network_use_mtproto": 1}"#],
+        ["--parameters", "network_use_mtproto"],
     ] {
         let refused = call(&args).unwrap_err();
         assert_eq!(refused.exit_code(), 2, "{args:?}");

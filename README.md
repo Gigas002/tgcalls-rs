@@ -19,6 +19,7 @@ tgcalls-rs call                         # talks for 5 s and reports how it went
 tgcalls-rs call --loss 10 --delay 100   # in a network that loses 10% and takes 100 ms
 tgcalls-rs call --relay                 # through a relay, as calls that hide addresses do
 tgcalls-rs call --relay tcp             # through one that is reached by TCP
+tgcalls-rs call --parameters '{"network_use_mtproto": true}'   # as the server may ask for
 ```
 
 ## Development

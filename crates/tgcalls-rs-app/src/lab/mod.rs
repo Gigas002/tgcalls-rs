@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use tgcalls_rs_core::audio::{FRAME_LEN, SAMPLE_RATE};
 use tgcalls_rs_core::call::{Settings, State};
 use tgcalls_rs_core::key::{CallKey, KEY_LEN, Role};
+use tgcalls_rs_core::parameters::Parameters;
 use tgcalls_rs_core::reflector::Transport;
 use tgcalls_rs_core::version::Version;
 use tokio::sync::mpsc;
@@ -48,6 +49,8 @@ pub struct Trial {
     /// with their addresses. With one that is reached by TCP, it takes a second longer: calls
     /// try to do without.
     pub relay: Option<Transport>,
+    /// What the server asks of both sides.
+    pub parameters: Parameters,
 }
 
 /// How it went.
@@ -91,7 +94,7 @@ pub async fn try_call(trial: Trial) -> Result<Report> {
         version: trial.version,
         peer_to_peer: relay.is_none(),
         servers: relay.iter().map(|relay| relay.server().clone()).collect(),
-        ..Settings::default()
+        parameters: trial.parameters,
     };
     let lines = [Line::default(), Line::default()];
     let mut caller = Peer::new(Role::Caller, &settings, trial.conditions, &lines)?;

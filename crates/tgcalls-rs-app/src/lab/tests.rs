@@ -12,6 +12,7 @@ fn trial(loss: f64, delay: u64) -> Trial {
             seed: 3,
         },
         signaling_loss: 0.0,
+        parameters: Parameters::default(),
         relay: None,
     }
 }

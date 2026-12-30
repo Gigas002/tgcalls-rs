@@ -13,6 +13,7 @@ apps agree can only be seen in a call. This is how to make one, and what to look
 | `phoneCall.protocol.library_versions`, the first | `Settings::version`, by `parse` |
 | `phoneCall.p2p_allowed` | `Settings::peer_to_peer` |
 | every `phoneCall.connections`, also those of no use | `Settings::servers`: both sides count them by their `id` |
+| `phoneCall.custom_parameters`, if there are any | `Settings::parameters`, by `Parameters::from_json`: without what they ask for the sides don't hear each other |
 | `phoneConnection` | `ServerKind::Reflector`, with its `peer_tag` and `tcp` |
 | `phoneConnectionWebrtc` | `ServerKind::WebRtc`: `stun`, and with `turn` the name and password |
 | `updatePhoneCallSignalingData.data` | `Call::receive_signaling` |

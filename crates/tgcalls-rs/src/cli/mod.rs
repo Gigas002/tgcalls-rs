@@ -5,7 +5,7 @@ use std::time::Duration;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use tgcalls_rs_app::lab::Trial;
 use tgcalls_rs_app::network::Conditions;
-use tgcalls_rs_app::{Transport, Version};
+use tgcalls_rs_app::{Parameters, Transport, Version};
 
 #[cfg(test)]
 mod tests;
@@ -55,6 +55,9 @@ pub struct CallArgs {
     /// Go through a relay, as calls do that hide the peers' addresses
     #[arg(long, value_name = "HOW", num_args = 0..=1, default_missing_value = "udp")]
     pub relay: Option<Relay>,
+    /// What the server asks for, as in `phoneCall.custom_parameters`
+    #[arg(long, value_name = "JSON", value_parser = parameters)]
+    pub parameters: Option<Parameters>,
 }
 
 /// How a relay is reached.
@@ -81,7 +84,18 @@ impl From<&CallArgs> for Trial {
                 Relay::Udp => Transport::Udp,
                 Relay::Tcp => Transport::Tcp,
             }),
+            parameters: args.parameters.unwrap_or_default(),
         }
+    }
+}
+
+/// A call leaves out what it doesn't know. Here that would be a mistake without a word.
+fn parameters(json: &str) -> Result<Parameters, String> {
+    match Parameters::from_json(json) {
+        parameters if parameters == Parameters::default() => {
+            Err("nothing in it changes a call".into())
+        }
+        parameters => Ok(parameters),
     }
 }
 
