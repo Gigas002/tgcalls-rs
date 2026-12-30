@@ -288,3 +288,12 @@ keys. **Alternatives**: OpenSSL or BoringSSL as the original (C); `ring` and `aw
 and assembly, no plain CTR); `subtle` for the comparison (last released in 2024, over the
 one year ARCHITECTURE.md §10.2 allows). **Cost**: small; `str0m` brings an older major of
 the same crates.
+
+## 2026-12-30 JSON and gzip in the core
+
+**Decision**: `serde_json` is allowed in `tgcalls-rs-core` (crates/README.md), which also uses
+`flate2` with its Rust backend. **Why**: signaling messages *are* gzipped JSON objects: here
+they are the wire protocol, not a file format a frontend chooses, and the encryption around
+them is the core's. **Alternatives**: message types in the core and their JSON in
+`tgcalls-rs-app` (the encrypted channel would be split over two crates, and could only be
+tested in the upper one). **Cost**: none new in the dependency tree of a Telegram client.

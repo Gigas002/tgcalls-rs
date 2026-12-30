@@ -29,6 +29,18 @@ pub enum Error {
     /// The counter of sent packets reached its limit: the key can't be used any longer.
     #[error("this call has sent as many packets as its key allows")]
     PacketsExhausted,
+    /// A signaling message isn't one this version understands.
+    #[error("cannot read a signaling message: {reason}")]
+    Message {
+        /// What is wrong with it, with nothing in it that could control a terminal.
+        reason: String,
+    },
+    /// A signaling message is longer than any real one.
+    #[error("a signaling message is longer than 2 MiB")]
+    MessageSize,
+    /// A signaling message's compressed data is damaged.
+    #[error("cannot decompress a signaling message")]
+    Compression,
 }
 
 /// The crate's result type.

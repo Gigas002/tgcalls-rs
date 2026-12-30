@@ -27,7 +27,7 @@ flowchart TD
 <!-- crates:begin -->
 | Crate | Depends on | Tests also use | Restricted dependencies |
 | ----- | ---------- | -------------- | ----------------------- |
-| `tgcalls-rs-core` | | | |
+| `tgcalls-rs-core` | | | `serde_json` |
 | `tgcalls-rs-app` | `tgcalls-rs-core` | | |
 | `tgcalls-rs` | `tgcalls-rs-app` | | |
 <!-- crates:end -->

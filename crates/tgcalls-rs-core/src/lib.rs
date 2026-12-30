@@ -9,6 +9,7 @@ mod error;
 pub mod greeting;
 pub mod key;
 pub mod packet;
+pub mod signaling;
 
 pub use counter::Counter;
 pub use error::{Error, Result};
