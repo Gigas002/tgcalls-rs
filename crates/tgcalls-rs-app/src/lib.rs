@@ -53,6 +53,8 @@ pub mod network;
 
 pub use call::Call;
 pub use error::{Error, Result};
+#[cfg(feature = "audio-processing")]
+pub use tgcalls_rs_core::audio::cleaning::Cleaning;
 pub use tgcalls_rs_core::audio::jitter::JitterStats;
 pub use tgcalls_rs_core::audio::{FRAME_LEN, SAMPLE_RATE};
 pub use tgcalls_rs_core::call::{SUPPORTED_VERSIONS, Settings, State};

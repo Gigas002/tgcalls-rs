@@ -1,5 +1,7 @@
 //! Sound: 48 kHz, one channel, 16-bit samples.
 
+#[cfg(feature = "audio-processing")]
+pub mod cleaning;
 pub mod codec;
 pub mod jitter;
 #[cfg(test)]

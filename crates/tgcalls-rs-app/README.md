@@ -11,3 +11,6 @@ May depend on: `tgcalls-rs-core` ([crates/README.md](../README.md)).
 - [`network`](src/network/mod.rs): this device's addresses, the sockets on them, and a worse
   network to try calls in.
 - [`lab`](src/lab/mod.rs): a call between two peers on this device, and how it went.
+
+Feature `audio-processing` (off by default): the microphone's sound is cleaned of echo and
+noise before it is sent, as `Ports::cleaning` says. Leave it out where the system does this.

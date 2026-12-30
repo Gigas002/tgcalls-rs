@@ -405,3 +405,15 @@ back half a second of sound all the time and a tenth of it is lost; now 44 kbit/
 for a call without gaps, and 36 kbit/s for one with few. **Alternatives**: `str0m`'s
 estimate, as WebRTC makes it: it doesn't go below 40 kbit/s, and takes a quarter of what a
 voice call sends for itself. Video will use it.
+
+The reports and header extensions such an estimate needs are left out of voice calls: they
+take 48 instead of 63 kbit/s now (the commit that did it guessed 55).
+
+## 2026-12-30 sonora cleans the microphone's sound
+
+**Decision**: `sonora` 0.3 for echo cancellation, noise suppression and gain control, with
+the settings of WebRTC's voice engine, behind the feature `audio-processing`, off by default.
+**Why**: it is WebRTC's own processing, which the original uses, ported to Rust. A client
+whose system does this (PipeWire can) needs none of it. **Alternatives**:
+`webrtc-audio-processing` (C++); `aec3` (the echo only); `nnnoiseless` (noise only).
+**Cost**: 12 more crates with `unsafe` in the SIMD parts; 0.8% of a processor core.

@@ -4,6 +4,8 @@
 use std::time::{Duration, Instant};
 
 use tgcalls_rs_core::audio::FRAME_LEN;
+#[cfg(feature = "audio-processing")]
+use tgcalls_rs_core::audio::cleaning::{Cleaner, Cleaning};
 use tgcalls_rs_core::audio::jitter::JitterStats;
 use tgcalls_rs_core::call::{Event, Output, Settings, State};
 use tgcalls_rs_core::key::CallKey;
@@ -49,6 +51,9 @@ pub struct Ports {
     pub interfaces: Box<dyn Interfaces>,
     /// What the network does to what is sent, apart from what it does anyway.
     pub conditions: Conditions,
+    /// What to do with the microphone's sound; nothing if the system does it already.
+    #[cfg(feature = "audio-processing")]
+    pub cleaning: Option<Cleaning>,
 }
 
 impl Ports {
@@ -59,6 +64,8 @@ impl Ports {
             speaker: Box::new(speaker),
             interfaces: Box::new(SystemInterfaces),
             conditions: Conditions::PERFECT,
+            #[cfg(feature = "audio-processing")]
+            cleaning: Some(Cleaning::default()),
         }
     }
 }
@@ -126,6 +133,8 @@ impl Call {
         let (events, receiver) = mpsc::unbounded_channel();
         let driver = Driver {
             call,
+            #[cfg(feature = "audio-processing")]
+            cleaner: ports.cleaning.map(Cleaner::new),
             sockets: Sockets::new(ports.conditions),
             ports,
             network_check,
@@ -183,6 +192,8 @@ impl Call {
 struct Driver {
     call: tgcalls_rs_core::Call,
     ports: Ports,
+    #[cfg(feature = "audio-processing")]
+    cleaner: Option<Cleaner>,
     network_check: Duration,
     events: mpsc::UnboundedSender<CallEvent>,
     sockets: Sockets,
@@ -270,10 +281,19 @@ impl Driver {
     fn pass_sound(&mut self, now: Instant) {
         let mut frame = [0; FRAME_LEN];
         self.ports.microphone.record(&mut frame);
+        #[cfg(feature = "audio-processing")]
+        if let Some(Err(e)) = self.cleaner.as_mut().map(|c| c.clean(&mut frame)) {
+            tracing::warn!("20 ms of sound stay as they are: {e}");
+        }
         if let Err(e) = self.call.send_audio(now, &frame) {
             tracing::warn!("20 ms of sound can't be sent: {e}");
         }
-        self.ports.speaker.play(&self.call.receive_audio());
+        let heard = self.call.receive_audio();
+        #[cfg(feature = "audio-processing")]
+        if let Some(Err(e)) = self.cleaner.as_mut().map(|c| c.play(&heard)) {
+            tracing::warn!("20 ms of sound may come back as an echo: {e}");
+        }
+        self.ports.speaker.play(&heard);
     }
 
     /// Does what the call wants done, and returns when it has to be called again.

@@ -18,6 +18,8 @@ tokio = { workspace = true, features = ["test-util"] }
 
 [features]
 default = []
+# Echo cancellation, noise suppression and gain control for microphones.
+audio-processing = ["tgcalls-rs-core/audio-processing"]
 
 [lints]
 workspace = true

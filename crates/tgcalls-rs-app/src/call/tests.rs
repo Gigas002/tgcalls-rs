@@ -58,14 +58,22 @@ struct Side {
 
 impl Side {
     fn new(role: Role) -> Self {
+        Self::with(role, |_| {})
+    }
+
+    /// With ports that were changed.
+    fn with(role: Role, change: impl Fn(&mut Ports)) -> Self {
         let network = Network(Arc::new(Mutex::new(vec![Ipv4Addr::LOCALHOST.into()])));
         let ear = Ear::default();
-        let ports = Ports {
+        let mut ports = Ports {
             microphone: Box::new(Tone(0)),
             speaker: Box::new(ear.clone()),
             interfaces: Box::new(network.clone()),
             conditions: Conditions::PERFECT,
+            #[cfg(feature = "audio-processing")]
+            cleaning: None,
         };
+        change(&mut ports);
         let key = CallKey::new(&[3; KEY_LEN], role).unwrap();
         let (call, events) = Call::start_checking(&key, &direct(), ports, FRAME).unwrap();
         Self {
@@ -116,6 +124,36 @@ async fn two_calls_on_this_device_hear_each_other() {
         assert!(statistics.bytes.0 > statistics.packets.0);
         assert!(statistics.hearing.played > 0, "{statistics:?}");
     }
+}
+
+#[cfg(feature = "audio-processing")]
+#[tokio::test(start_paused = true)]
+async fn a_microphone_is_cleaned() {
+    // A tone that never ends is noise.
+    let quiet = Cleaning {
+        level: false,
+        ..Cleaning::default()
+    };
+    let mut caller = Side::with(Role::Caller, |ports| ports.cleaning = Some(quiet));
+    let mut callee = Side::new(Role::Callee);
+    let connected = CallEvent::State(State::Connected);
+    until(&mut caller, &mut callee, &connected).await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let ears = [&caller.ear.0, &callee.ear.0];
+    let mut heard = [0; 2];
+    for (ear, heard) in ears.into_iter().zip(&mut heard) {
+        // What was heard before.
+        ear.notify_one();
+        ear.notified().await;
+        while *heard < 10 {
+            let waited = tokio::time::timeout(Duration::from_secs(1), ear.notified()).await;
+            if waited.is_err() {
+                break;
+            }
+            *heard += 1;
+        }
+    }
+    assert_eq!(heard, [10, 0]);
 }
 
 #[tokio::test(start_paused = true)]

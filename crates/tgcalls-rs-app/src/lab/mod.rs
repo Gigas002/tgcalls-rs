@@ -170,6 +170,9 @@ impl Peer {
                 seed: conditions.seed ^ u64::from(role == Role::Caller),
                 ..conditions
             },
+            // It has none to remove, and is measured by its syllables.
+            #[cfg(feature = "audio-processing")]
+            cleaning: None,
         };
         // Both sides are here: the key protects nothing.
         let key = CallKey::new(&[1; KEY_LEN], role)?;
