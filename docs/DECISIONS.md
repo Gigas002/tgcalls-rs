@@ -240,3 +240,41 @@ versions; the manifests change for a new major. **Alternatives**: full `x.y.z`
 requirements (every update edits the manifests). **Cost**: the manifests no longer state
 the lowest version the code works with; a minimal-versions resolution could pick a release
 without an API the code uses.
+
+## 2026-12-30 AGPL-3.0-only
+
+**Decision** (the user): AGPL-3.0; `-only`, not `-or-later`. **Why**: the protocols are
+reimplemented from tgcalls, whose `LICENSE` is LGPL version 3 with no "or any later
+version". LGPL-3.0 section 2(b) allows using it under GPL-3.0, whose section 13 allows
+combining it with AGPL-3.0 code, but neither allows a later version. tgrs
+(AGPL-3.0-or-later) can use the library; the combination is then under version 3.
+**Alternatives**: LGPL-3.0 as the original (the user prefers the AGPL). **Cost**: programs
+that aren't under the GPL-3.0 or AGPL-3.0 can't use the library.
+
+## 2026-12-30 The crates are named tgcalls-rs
+
+**Decision**: `tgcalls-rs`, `tgcalls-rs-core` and `tgcalls-rs-app`. **Why**: `tgcalls` is
+taken on crates.io by another project. **Alternatives**: `tgcalls` in the repository and
+another name when published (two names for one crate).
+
+## 2026-12-30 The protocol does no IO
+
+**Decision**: everything the protocol does lives in `tgcalls-rs-core` as state machines:
+packets, samples and the time go in; packets, samples, events and the next deadline come
+out. `tgcalls-rs-app` holds the only sockets, timers and threads. **Why**: the original
+spreads a call over four threads and dozens of posted tasks, and its own comments record
+the races that caused (an answer applied after the offer it answers was replaced, state read
+after stop). State machines have one order of events, run in tests without waiting or
+sockets, and work under any runtime. **Alternatives**: async tasks and channels per part (the
+same races, in Rust). **Cost**: the driver has to feed every deadline.
+
+## 2026-12-30 Which protocol versions
+
+**Decision**: 11.0.0 first, then 10.0.0 and 7.0.0, 8.0.0, 9.0.0, 12.0.0, 13.0.0. Not
+implemented: 2.7.7 and 5.0.0, 14.0.0, and 18.0.0 and 19.0.0. **Why**: 11.0.0 is the version
+official apps agree on by default; 2.7.7 and 5.0.0 are no longer registered by tgcalls;
+14.0.0 is a compatibility shim of one app; 18.0.0 and 19.0.0 are A/B variants with the same
+wire format as 11.0.0. Both sides advertise their versions and the call uses a common one,
+so a missing version is never negotiated. **Alternatives**: 13.0.0 first (its channel
+protocol replaces SDP with messages of its own, so it can't be tested against anything but
+tgcalls).

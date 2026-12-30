@@ -1,4 +1,4 @@
 [default.extend-words]
-ratatui = "ratatui"
+grammers = "grammers"
 [files]
 extend-exclude = [ "target/", ]

@@ -1,0 +1,180 @@
+# Plan: tgcalls-rs
+
+## Goal
+
+A Telegram client written in Rust (tgrs, on grammers) makes and takes calls with this
+library, and the person at the other end uses any official app. "Done" means everything
+tgcalls does, over the same protocols, with no C or C++ in the default build: private
+calls, voice chats, video, screen sharing and encrypted conferences.
+
+## Decisions
+
+Asked:
+
+- License: AGPL-3.0.
+- Branch: `feat/calls`; `master` holds only the template and its initialisation.
+- Order: private voice calls, group voice chats, private video, group video and screen
+  sharing, encrypted conferences.
+- Contents: a library and a small test command line; no user interface.
+- C code: pure Rust by default; codecs in C, or in hardware, only as features that are off
+  by default.
+- Devices: microphone, speakers, camera and screen in a separate optional crate; the call
+  library takes and returns samples and frames.
+- Platforms: Linux first, then Windows.
+
+Chosen (details in [DECISIONS.md](DECISIONS.md)):
+
+- The protocol does no IO: packets, time and samples go in, packets, deadlines and events
+  come out. A thin tokio driver owns the sockets.
+- Version 11.0.0 comes first: it is what official apps use by default. 7.0.0 to 13.0.0
+  follow.
+- `str0m` for ICE, DTLS, SRTP and data channels, with its pure Rust cryptography;
+  `sctp-proto`, from the same authors, for the signaling channel.
+- What the original has for debugging and experiments (test knobs, A/B versions 18.0.0
+  and 19.0.0, the legacy 2.7.7 and 5.0.0 engines) is left out.
+
+## Interface
+
+**Library** (`tgcalls-rs-app`): what tgrs calls.
+
+```text
+SUPPORTED_VERSIONS                   what to put in phoneCallProtocol.library_versions
+Call::start(CallConfig, Ports)       a private call: key, version, servers, peer-to-peer
+  .receive_signaling(bytes)          an updatePhoneCallSignalingData
+  .set_muted(bool)                   the microphone
+  .stop()                            ends the call, returns its statistics
+Ports                                signaling out, microphone, speaker, events
+```
+
+**Commands**
+
+```text
+tgcalls-rs versions                  the protocol versions, newest first
+tgcalls-rs call [OPTIONS]            a call between two local peers; prints a report
+    --version <V>                    protocol version (11.0.0)
+    --seconds <N>                    how long to talk (5)
+    --loss <PERCENT>                 media packets lost (0)
+    --delay <MS>                     one-way delay of media packets (0)
+    --signaling-loss <PERCENT>       signaling packets lost (0)
+    --relay                          only through a local reflector
+```
+
+**Output**: the report on stdout, one `key: value` line each. **Exit codes**: 0 success, 1
+the call failed, 2 bad usage.
+
+**Files**: none read or written.
+
+## Architecture
+
+| Crate | Module | Responsibility |
+| ----- | ------ | -------------- |
+| tgcalls-rs-core | `key/` | the call's 256-byte key, redacted and wiped |
+| tgcalls-rs-core | `packet/` | packet encryption, replay protection |
+| tgcalls-rs-core | `signaling/` | messages, compression, the SCTP channel over updates |
+| tgcalls-rs-core | `reflector/` | Telegram relays: hello, framing, candidate addresses |
+| tgcalls-rs-core | `audio/` | Opus, the jitter buffer |
+| tgcalls-rs-core | `call/` | the private call: negotiation, media, state |
+| tgcalls-rs-app | `driver/` | tokio: sockets, timers, the audio ports |
+| tgcalls-rs-app | `lab/` | two local peers over a lossy network, a local reflector |
+| tgcalls-rs | `cli/`, `commands/` | the test command line |
+
+**Crate rules**: `serde_json` is allowed in the core (the signaling messages are JSON) and
+`clap` in the command line. `tgcalls-rs-devices` is added with milestone 4.
+
+**Features**: `default = []`; `audio-processing`: echo cancellation, noise suppression and
+gain control (milestone 2); later one per video codec, and one per C or hardware codec.
+
+**Dependencies**: listed in DECISIONS.md as each one lands.
+
+## Risks and unknowns
+
+| Risk | Spike step | Decides |
+| ---- | ---------- | ------- |
+| The signaling SCTP must work with dcSCTP, where the callee also starts a handshake | 1.4 | `sctp-proto` or `dcsctp` |
+| `str0m`'s descriptions and handshakes must satisfy libwebrtc, as tgcalls uses it | 1.6 | `str0m`, or our own negotiation over it |
+| The quality and speed of a pure Rust Opus | 1.5 | which crate |
+| The quality and speed of pure Rust video encoders | 6.1 | whether H.264 or VP8 is sent by default |
+| No Telegram account or official app is used in tests | 2.9 | nothing: a call with an official app is the user's to try |
+
+## Milestones and steps
+
+Each step is one commit that passes `scripts/gates.sh quick`; the full `scripts/gates.sh`
+runs before a push.
+
+### 1. Walking skeleton: two local peers talk over 11.0.0
+
+- [ ] 1.1 `key/`: the key type; test: redacted in `Debug`, wrong lengths refused.
+- [ ] 1.2 `packet/`: encryption and replay window; test: vectors made by the original C++.
+- [ ] 1.3 `signaling/message/`, `signaling/compression/`: JSON and gzip; test: the original's
+      wording, bombs refused.
+- [ ] 1.4 `signaling/channel/`: SCTP over signaling updates; test: loss, reordering, and
+      `dcsctp` as the other side in both roles.
+- [ ] 1.5 `audio/codec/`: Opus; test: a tone survives, loss is concealed; measured.
+- [ ] 1.6 `call/`: negotiation and media over `str0m`; test: two calls joined in memory;
+      checked by hand against libwebrtc (Electron).
+- [ ] 1.7 `driver/`: sockets, timers and ports; test: a call over loopback.
+- [ ] 1.8 `lab/` and `tgcalls-rs call`, `versions`; the placeholders go; test: the binary.
+
+### 2. Private voice calls, complete
+
+- [ ] 2.1 `reflector/`: framing and candidates; test: vectors from the original's layout.
+- [ ] 2.2 Reflectors over UDP in the driver, a local reflector, `--relay`.
+- [ ] 2.3 Reflectors over TCP.
+- [ ] 2.4 STUN servers: server-reflexive candidates.
+- [ ] 2.5 TURN servers.
+- [ ] 2.6 Connection state as the original reports it: 2 s before reconnecting, failure
+      after 20 s, ICE restart by the caller at most every 5 s.
+- [ ] 2.7 The jitter buffer: adaptive delay, concealment, error correction.
+- [ ] 2.8 `audio-processing`; test: an echo is removed.
+- [ ] 2.9 A checklist for a first call with an official app, for the user.
+
+### 3. The other versions
+
+- [ ] 3.1 10.0.0: signaling without SCTP, with its own acknowledgements.
+- [ ] 3.2 7.0.0, 8.0.0, 9.0.0, 12.0.0 and 13.0.0: channels negotiated without SDP.
+
+### 4. Devices
+
+- [ ] 4.1 `tgcalls-rs-devices`: microphone and speakers on Linux.
+- [ ] 4.2 Windows.
+
+### 5. Group voice chats
+
+- [ ] 5.1 The join payload and its response.
+- [ ] 5.2 The connection to the server, and audio both ways.
+- [ ] 5.3 Many participants: mixing, levels, volume, who is speaking.
+- [ ] 5.4 Broadcast (stream) mode.
+
+### 6. Private video
+
+- [ ] 6.1 Spike: encoders and decoders, quality and speed.
+- [ ] 6.2 Sending and receiving, bandwidth estimation, key frames.
+- [ ] 6.3 Camera and screen in the devices crate.
+
+### 7. Group video and screen sharing
+
+- [ ] 7.1 Simulcast, requested qualities.
+- [ ] 7.2 Screen sharing as a second connection.
+
+### 8. Encrypted conferences
+
+- [ ] 8.1 The hook that encrypts and decrypts each frame (`tde2e`, in grammers).
+
+### 9. Hardening, docs, audit
+
+- [ ] 9.1 Error paths and the ARCHITECTURE.md §8 checklist
+- [ ] 9.2 README and examples match the program
+- [ ] 9.3 Audit (docs/agents/AUDIT.md) → docs/AUDIT.md
+- [ ] 9.4 Release prep (docs/agents/RELEASE.md), no tag
+
+## Verification
+
+| Milestone | Checked by hand | Measured (scripts/measure.py) |
+| --------- | --------------- | ----------------------------- |
+| 1 | `tgcalls-rs call`; a call with libwebrtc in Electron | encoding and decoding a minute of audio |
+| 2 | `tgcalls-rs call --relay --loss 10 --delay 100` | processor time of a call |
+| 5 | a voice chat on tgcalls' test server (`tools/go_sfu`) | processor time with 30 speakers |
+| 6, 7 | a video call with libwebrtc | encoding and decoding 720p |
+
+## Progress
+
