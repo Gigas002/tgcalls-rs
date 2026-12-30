@@ -26,6 +26,7 @@ use str0m::{Candidate, Input, Rtc};
 use crate::audio::FRAME_LEN;
 use crate::audio::jitter::JitterStats;
 use crate::key::CallKey;
+use crate::parameters::Parameters;
 use crate::reflector::Transport;
 use crate::server::Server;
 use crate::signaling::{MediaState, Message, SignalingLink};
@@ -69,6 +70,8 @@ pub struct Settings {
     pub peer_to_peer: bool,
     /// The servers that help: `phoneCall.connections`.
     pub servers: Vec<Server>,
+    /// What else both sides have to do: `phoneCall.custom_parameters`.
+    pub parameters: Parameters,
 }
 
 /// What a [`Call`] wants done.
@@ -173,7 +176,7 @@ impl Call {
         let mut rtc = config.build(now);
         let negotiation = negotiation::begin(settings.version, key.role(), &mut rtc);
         let mut call = Self {
-            link: SignalingLink::new(key, settings.version, now)?,
+            link: SignalingLink::new(key, settings.version, settings.parameters, now)?,
             rtc,
             connection: Connection::new(now),
             pulse: Pulse::new(now),

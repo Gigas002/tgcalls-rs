@@ -91,6 +91,7 @@ pub async fn try_call(trial: Trial) -> Result<Report> {
         version: trial.version,
         peer_to_peer: relay.is_none(),
         servers: relay.iter().map(|relay| relay.server().clone()).collect(),
+        ..Settings::default()
     };
     let lines = [Line::default(), Line::default()];
     let mut caller = Peer::new(Role::Caller, &settings, trial.conditions, &lines)?;

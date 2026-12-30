@@ -8,6 +8,7 @@ use super::{AckedChannel, Message, SctpChannel, compression};
 use crate::Result;
 use crate::key::CallKey;
 use crate::packet::{Channel, PacketCipher};
+use crate::parameters::Parameters;
 use crate::version::Version;
 
 #[cfg(test)]
@@ -24,7 +25,7 @@ pub struct SignalingLink {
 /// What makes up for updates that get lost.
 #[derive(Debug)]
 enum Carrier {
-    /// Nothing does; the messages are encrypted.
+    /// Nothing does; the messages are encrypted, and compressed first if the peer expects it.
     Plain(Box<Plain>),
     /// Acknowledgements; the packets are encrypted.
     Acked(AckedChannel),
@@ -36,8 +37,20 @@ enum Carrier {
 #[derive(Debug)]
 struct Plain {
     cipher: PacketCipher,
+    compressed: bool,
     packets: VecDeque<Vec<u8>>,
     messages: VecDeque<Vec<u8>>,
+}
+
+impl Carrier {
+    fn plain(cipher: PacketCipher, compressed: bool) -> Self {
+        Self::Plain(Box::new(Plain {
+            cipher,
+            compressed,
+            packets: VecDeque::new(),
+            messages: VecDeque::new(),
+        }))
+    }
 }
 
 impl SignalingLink {
@@ -46,18 +59,27 @@ impl SignalingLink {
     /// # Errors
     ///
     /// [`Error::Channel`](crate::Error::Channel) if the channel can't be opened.
-    pub fn new(key: &CallKey, version: Version, now: Instant) -> Result<Self> {
+    pub fn new(
+        key: &CallKey,
+        version: Version,
+        parameters: Parameters,
+        now: Instant,
+    ) -> Result<Self> {
+        let cipher = PacketCipher::new(key, Channel::Signaling);
+        let has_channels = !version.has_descriptions();
+        let version = match has_channels && parameters.newest_signaling {
+            true => Version::V13,
+            false => version,
+        };
         let carrier = match version {
-            Version::V7 => Carrier::Plain(Box::new(Plain {
-                cipher: PacketCipher::new(key, Channel::Signaling),
-                packets: VecDeque::new(),
-                messages: VecDeque::new(),
-            })),
+            Version::V7 => Carrier::plain(cipher, false),
             Version::V8 | Version::V9 | Version::V10 => Carrier::Acked(AckedChannel::new(key)),
-            Version::V11 | Version::V12 | Version::V13 => Carrier::Sctp(
-                PacketCipher::new(key, Channel::Signaling),
-                Box::new(SctpChannel::new(key.role(), now)?),
-            ),
+            Version::V12 | Version::V13 if parameters.signaling_without_sctp => {
+                Carrier::plain(cipher, true)
+            }
+            Version::V11 | Version::V12 | Version::V13 => {
+                Carrier::Sctp(cipher, Box::new(SctpChannel::new(key.role(), now)?))
+            }
         };
         Ok(Self { carrier })
     }
@@ -74,7 +96,11 @@ impl SignalingLink {
         let json = message.to_json()?;
         match &mut self.carrier {
             Carrier::Plain(plain) => {
-                plain.packets.push_back(plain.cipher.seal(&json)?);
+                let message = match plain.compressed {
+                    true => compression::compress(&json)?,
+                    false => json,
+                };
+                plain.packets.push_back(plain.cipher.seal(&message)?);
                 Ok(())
             }
             Carrier::Acked(channel) => channel.send(&json),

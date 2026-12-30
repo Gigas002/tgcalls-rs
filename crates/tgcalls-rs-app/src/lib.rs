@@ -5,7 +5,7 @@
 //! ```no_run
 //! use tgcalls_rs_app::call::{Call, CallEvent, Microphone, Ports, Speaker};
 //! use tgcalls_rs_app::{
-//!     CallKey, FRAME_LEN, KEY_LEN, Role, Server, ServerKind, Settings, State, Version,
+//!     CallKey, FRAME_LEN, KEY_LEN, Parameters, Role, Server, ServerKind, Settings, State, Version,
 //! };
 //!
 //! struct Silence;
@@ -21,7 +21,11 @@
 //! }
 //!
 //! # async fn send_signaling_data(data: Vec<u8>) {}
-//! # async fn example(shared_key: [u8; KEY_LEN], peer_tag: [u8; 16]) -> tgcalls_rs_app::Result<()> {
+//! # async fn example(
+//! #     shared_key: [u8; KEY_LEN],
+//! #     peer_tag: [u8; 16],
+//! #     custom_parameters: &str,
+//! # ) -> tgcalls_rs_app::Result<()> {
 //! let key = CallKey::new(&shared_key, Role::Caller)?;
 //! // One for every `phoneConnection` of the `phoneCall`.
 //! let server = Server {
@@ -32,7 +36,8 @@
 //!     kind: ServerKind::Reflector { peer_tag, tcp: false },
 //! };
 //! let version = "11.0.0".parse::<Version>()?;
-//! let settings = Settings { version, peer_to_peer: false, servers: vec![server] };
+//! let parameters = Parameters::from_json(custom_parameters);
+//! let settings = Settings { version, peer_to_peer: false, servers: vec![server], parameters };
 //! let (call, mut events) = Call::start(&key, &settings, Ports::new(Silence, Silence))?;
 //! // Whatever `updatePhoneCallSignalingData` brings goes to `call.receive_signaling`.
 //! while let Some(event) = events.recv().await {
@@ -62,6 +67,7 @@ pub use tgcalls_rs_core::audio::jitter::JitterStats;
 pub use tgcalls_rs_core::audio::{FRAME_LEN, SAMPLE_RATE};
 pub use tgcalls_rs_core::call::{Settings, State};
 pub use tgcalls_rs_core::key::{CallKey, KEY_LEN, Role};
+pub use tgcalls_rs_core::parameters::Parameters;
 pub use tgcalls_rs_core::reflector::Transport;
 pub use tgcalls_rs_core::server::{Credentials, Server, ServerKind};
 pub use tgcalls_rs_core::signaling::{MediaState, Rotation, VideoState};

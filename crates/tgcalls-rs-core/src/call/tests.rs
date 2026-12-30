@@ -314,7 +314,13 @@ impl Script {
         Self {
             now,
             call: Call::new(&key(role), &settings, now).unwrap(),
-            link: SignalingLink::new(&key(role.peer()), settings.version, now).unwrap(),
+            link: SignalingLink::new(
+                &key(role.peer()),
+                settings.version,
+                settings.parameters,
+                now,
+            )
+            .unwrap(),
         }
     }
 
