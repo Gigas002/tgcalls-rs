@@ -13,6 +13,8 @@ May depend on: `tgcalls-rs-core` ([crates/README.md](../README.md)).
   and `Speaker`.
 - [`network`](src/network/mod.rs): this device's addresses (the port `Interfaces`) and the
   sockets on them.
+- [`lab`](src/lab/mod.rs): a call between two peers on this device in a network as bad as
+  wanted, and how it went.
 - [`clock`](src/clock/mod.rs): the `Clock` port, `SystemClock` and `ManualClock` (the fake
   tests drive).
 - [`session`](src/session/mod.rs): a `Session` in use: the greeting, the counter, how long

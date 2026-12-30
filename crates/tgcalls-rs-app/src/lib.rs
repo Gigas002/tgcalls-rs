@@ -4,6 +4,7 @@
 pub mod call;
 pub mod clock;
 mod error;
+pub mod lab;
 pub mod network;
 pub mod session;
 

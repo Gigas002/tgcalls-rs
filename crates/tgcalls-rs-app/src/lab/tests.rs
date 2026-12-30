@@ -1,0 +1,59 @@
+use super::*;
+
+fn trial(loss: f64, delay: u64) -> Trial {
+    Trial {
+        talk: Duration::from_secs(1),
+        conditions: Conditions {
+            loss,
+            delay: Duration::from_millis(delay),
+            seed: 3,
+        },
+        signaling_loss: 0.0,
+    }
+}
+
+#[tokio::test]
+async fn both_sides_are_heard_and_the_delay_is_found() {
+    let report = try_call(trial(0.0, 40)).await.unwrap();
+    assert!(report.connected_after.is_some());
+    assert_eq!(report.losses, 0);
+    for side in [report.caller, report.callee] {
+        assert!(side.syllables > 0, "{side:?}");
+        // The network's and the length of a frame at least.
+        assert!(side.delay > Some(Duration::from_millis(60)), "{side:?}");
+        assert!(side.statistics.packets.1 > 40, "{side:?}");
+    }
+}
+
+#[tokio::test]
+async fn lost_packets_are_noticed() {
+    let mut trial = trial(0.2, 5);
+    trial.signaling_loss = 0.2;
+    let report = try_call(trial).await.unwrap();
+    let caller = report.caller.statistics;
+    assert!(caller.packets.1 < report.callee.statistics.packets.0);
+    assert!(caller.hearing.recovered + caller.hearing.concealed > 0);
+}
+
+#[test]
+fn an_ear_measures_from_the_mouth() {
+    let line = Line::default();
+    let mut mouth = Mouth {
+        sample: 0,
+        line: line.clone(),
+    };
+    let mut ear = Ear {
+        quiet: 0,
+        line: line.clone(),
+    };
+    let mut frame = [0; FRAME_LEN];
+    for _ in 0..75 {
+        mouth.record(&mut frame);
+        ear.play(&frame);
+    }
+    // The first one has no silence before it.
+    let delays = &lock(&line).delays;
+    assert_eq!(delays.len(), 2);
+    // A frame can't be heard before all of it was said.
+    assert!(delays.iter().all(|delay| *delay >= samples(FRAME_LEN)));
+}
