@@ -51,6 +51,29 @@ fn every_version_connects_soon() {
 }
 
 #[test]
+fn calls_do_without_a_handshake_if_they_have_to() {
+    for version in KINDS {
+        let mut settings = speaking(version);
+        settings.parameters.without_handshake = true;
+        let mut world = World::with(&settings);
+        world.loss = 5;
+        world.run(SECOND * 5);
+        assert!(world.both_hear(), "{version}: {:?}", world.levels());
+        assert_eq!(world.states(), [[State::Connected], [State::Connected]]);
+        world.sides[0].call.set_muted(true);
+        world.run(SECOND * 5);
+        let told = world.sides[1].peer_media();
+        assert!(told.unwrap().muted, "{version}");
+        assert!(
+            world
+                .sides
+                .iter()
+                .all(|side| side.call.hearing_stats().played > 300)
+        );
+    }
+}
+
+#[test]
 fn every_version_connects_when_signaling_gets_lost() {
     for version in SUPPORTED_VERSIONS {
         if version == Version::V7 {

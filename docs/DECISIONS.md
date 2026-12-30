@@ -452,3 +452,17 @@ it at 10% loss, 45 connected within 0.6 s, 8 after 1 s, 2 after 3 s and one not 
 length of the test. **Alternatives**: `str0m`'s provider. **Cost**: 100 lines, and
 `dimpl` has to be of the major that `str0m` uses, or nothing compiles; on a slow network a
 handshake may be sent twice, 1.3 kB.
+
+## 2026-12-30 Encryption with the call's key around a WebRTC without cryptography
+
+**Decision**: where the server asks for `network_use_mtproto`, `str0m` gets a handshake that is
+over at once and a cipher that copies, and `Shield` encrypts each of its packets with the
+call's key, as tgcalls does. `Shield` is the only one that hands out that cryptography, and
+drops what it doesn't recognize instead of sending it.
+**Why**: `str0m` can't do without DTLS and SRTP, but lets both be replaced. Encrypting what
+goes over the network twice would cost a header and a tag that the peer doesn't expect.
+**Alternatives**: real SRTP with known keys, decrypted again before the call's key is applied:
+the same amount of code and twice the work; a change in `str0m`. **Cost**: 16 bytes for each
+packet are made room for and taken away again; without DTLS a call has no key of its own, so
+whoever learns the call's key later can read what was recorded. That is the server's choice,
+and the call's key is only made for one call.

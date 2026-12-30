@@ -7,6 +7,8 @@ fn what_is_on_is_read() {
     assert!(read.newest_signaling && !read.signaling_without_sctp);
     let read = Parameters::from_json(r#"{"network_signaling_nosctp":true}"#);
     assert!(!read.newest_signaling && read.signaling_without_sctp);
+    let read = Parameters::from_json(r#"{"network_use_mtproto":true}"#);
+    assert!(!read.newest_signaling && read.without_handshake);
 }
 
 #[test]

@@ -18,13 +18,13 @@ mod tests;
 
 /// Flags in a number: the packet has nothing but this message; the message wants to be
 /// acknowledged.
-const ALONE: u32 = 1 << 31;
+pub(crate) const ALONE: u32 = 1 << 31;
 const WANTS_ACK: u32 = 1 << 30;
 
 /// What a number is followed by.
 const EMPTY: u8 = 0xfe;
 const ACK: u8 = 0xff;
-const MESSAGE: u8 = 127;
+pub(crate) const MESSAGE: u8 = 127;
 
 /// The largest packet tgcalls sends, without the message key, the packet's own number and its
 /// type.

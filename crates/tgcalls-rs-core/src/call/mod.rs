@@ -10,6 +10,7 @@ mod negotiation;
 mod paths;
 mod pulse;
 mod rate;
+mod shield;
 mod voice;
 
 use std::collections::VecDeque;
@@ -37,6 +38,7 @@ use negotiation::{CHANNEL_LABEL, Negotiation};
 use paths::Paths;
 use pulse::Pulse;
 use rate::Rate;
+use shield::Shield;
 use voice::{Hearing, Speaking};
 
 pub use connection::State;
@@ -115,6 +117,8 @@ pub enum Event {
 pub struct Call {
     link: SignalingLink,
     rtc: Rtc,
+    /// Every packet of `rtc` goes through this.
+    shield: Shield,
     connection: Connection,
     pulse: Pulse,
     /// It has been connected.
@@ -131,7 +135,7 @@ pub struct Call {
     reachable: bool,
     /// Parts of the peer's handshake that came before that. They would be dropped, and the peer
     /// says them again only after seconds.
-    held_handshake: VecDeque<Packet>,
+    held_handshake: VecDeque<((SocketAddr, SocketAddr), Vec<u8>)>,
     sequence: SeqNo,
     speaking: Speaking,
     rate: Rate,
@@ -159,6 +163,7 @@ impl Call {
     ///
     /// [`Error::Channel`] or [`Error::Audio`] if its parts can't be set up.
     pub fn new(key: &CallKey, settings: &Settings, now: Instant) -> Result<Self> {
+        let shield = Shield::new(key, settings.parameters);
         let mut config = Rtc::builder()
             .clear_codecs()
             .enable_opus(true, false)
@@ -168,7 +173,7 @@ impl Call {
             .set_rtp_mode(true)
             .set_stats_interval(Some(STATS_INTERVAL))
             .set_rtcp_report_interval_audio(REPORT_INTERVAL)
-            .set_crypto_provider(Arc::new(handshake::crypto()));
+            .set_crypto_provider(Arc::new(shield.crypto()));
         config.set_initial_stun_rto(CHECK_AGAIN_AFTER);
         if settings.version.has_descriptions() {
             config = config.set_extension(MID_EXTENSION, Extension::RtpMid);
@@ -178,6 +183,7 @@ impl Call {
         let mut call = Self {
             link: SignalingLink::new(key, settings.version, settings.parameters, now)?,
             rtc,
+            shield,
             connection: Connection::new(now),
             pulse: Pulse::new(now),
             opened: false,
@@ -290,19 +296,28 @@ impl Call {
         if packet.data.len() > MAX_DATAGRAM {
             return;
         }
-        if !self.reachable && is_handshake(&packet.data) {
-            if self.held_handshake.len() == MAX_HELD_HANDSHAKE {
-                self.held_handshake.pop_front();
-            }
-            self.held_handshake.push_back(packet.clone());
-            return;
-        }
-        let protocol = paths::protocol(packet.source);
-        let received = Receive::new(protocol, packet.source, packet.destination, &packet.data);
-        let Ok(received) = received else {
+        let Some(data) = self.shield.open(&packet.data) else {
             return;
         };
         let way = (packet.destination, packet.source);
+        if !self.reachable && is_handshake(&data) {
+            if self.held_handshake.len() == MAX_HELD_HANDSHAKE {
+                self.held_handshake.pop_front();
+            }
+            self.held_handshake.push_back((way, data.into_owned()));
+            return;
+        }
+        self.receive_opened(now, way, &data);
+    }
+
+    /// Takes what the peer sent, as WebRTC knows it: which way it came, from this device's
+    /// address on, and what it is.
+    fn receive_opened(&mut self, now: Instant, way: (SocketAddr, SocketAddr), data: &[u8]) {
+        let (local, remote) = way;
+        let received = Receive::new(paths::protocol(remote), remote, local, data);
+        let Ok(received) = received else {
+            return;
+        };
         let input = Input::Receive(now, received);
         if !self.rtc.accepts(&input) {
             return;
@@ -311,7 +326,7 @@ impl Call {
             tracing::debug!("a packet is ignored: {e}");
             return;
         }
-        self.pulse.received(now, way, is_check(&packet.data));
+        self.pulse.received(now, way, is_check(data));
     }
 
     /// Sends the 20 ms the microphone recorded until `now`, if there is a connection to send
@@ -407,11 +422,14 @@ impl Call {
                     if !is_check(&transmit.contents) {
                         self.pulse.sent((transmit.source, transmit.destination));
                     }
+                    let Some(data) = self.shield.seal(transmit.contents.into()) else {
+                        continue;
+                    };
                     let way = Packet {
                         source: transmit.source,
                         destination: transmit.destination,
                         transport: Transport::Udp,
-                        data: transmit.contents.into(),
+                        data,
                     };
                     if let Some(packet) = self.paths.wrap(now, way) {
                         return Output::Packet(packet);
@@ -420,8 +438,8 @@ impl Call {
                 Ok(str0m::Output::Event(event)) => self.handle_event(now, event),
                 Ok(str0m::Output::Timeout(at)) => {
                     if self.reachable && !self.held_handshake.is_empty() {
-                        for packet in std::mem::take(&mut self.held_handshake) {
-                            self.receive_content(now, &packet);
+                        for (way, data) in std::mem::take(&mut self.held_handshake) {
+                            self.receive_opened(now, way, &data);
                         }
                         continue;
                     }

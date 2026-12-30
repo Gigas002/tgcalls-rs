@@ -16,6 +16,9 @@ pub struct Parameters {
     /// `network_signaling_nosctp`: that signaling without SCTP, so that nothing makes up for
     /// messages that get lost.
     pub signaling_without_sctp: bool,
+    /// `network_use_mtproto`: what goes from peer to peer is encrypted with the call's key,
+    /// and there is no handshake of DTLS.
+    pub without_handshake: bool,
 }
 
 impl Parameters {
@@ -28,6 +31,7 @@ impl Parameters {
         Self {
             newest_signaling: is_on("network_kcp_experiment"),
             signaling_without_sctp: is_on("network_signaling_nosctp"),
+            without_handshake: is_on("network_use_mtproto"),
         }
     }
 }
