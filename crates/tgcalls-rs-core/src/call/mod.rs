@@ -37,6 +37,8 @@ pub use connection::State;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod world;
 
 /// The versions of the protocol a call can use, newest first: what a client may put into
 /// `phoneCallProtocol.library_versions`.
