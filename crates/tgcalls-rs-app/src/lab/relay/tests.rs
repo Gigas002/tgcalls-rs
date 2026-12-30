@@ -10,7 +10,9 @@ use super::*;
 #[tokio::test]
 async fn packets_are_passed_on_and_counted() {
     let relay = LocalRelay::start(Transport::Udp).await.unwrap();
-    let ServerKind::Reflector { peer_tag, .. } = relay.server().kind;
+    let ServerKind::Reflector { peer_tag, .. } = relay.server().kind else {
+        panic!("another kind of server")
+    };
     let address = (Ipv4Addr::LOCALHOST, relay.server().port).into();
     let mut sides = Vec::new();
     let mut buffer = [0; 100];
@@ -46,7 +48,9 @@ async fn packets_are_passed_on_and_counted() {
 #[tokio::test]
 async fn packets_are_passed_on_by_tcp() {
     let relay = LocalRelay::start(Transport::Tcp).await.unwrap();
-    let ServerKind::Reflector { peer_tag, tcp } = relay.server().kind;
+    let ServerKind::Reflector { peer_tag, tcp } = relay.server().kind else {
+        panic!("another kind of server")
+    };
     assert!(tcp);
     let address = (Ipv4Addr::LOCALHOST, relay.server().port).into();
     let mut stranger = TcpStream::connect(address).await.unwrap();

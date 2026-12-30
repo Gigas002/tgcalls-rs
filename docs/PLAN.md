@@ -127,7 +127,7 @@ runs before a push.
 - [x] 2.1 `reflector/`: framing and candidates; test: vectors from the original's layout.
 - [x] 2.2 Reflectors over UDP in the driver, a local reflector, `--relay`.
 - [x] 2.3 Reflectors over TCP.
-- [ ] 2.4 STUN servers: server-reflexive candidates.
+- [x] 2.4 STUN servers: server-reflexive candidates.
 - [ ] 2.5 TURN servers.
 - [x] 2.6 Connection state as the original reports it: 2 s before reconnecting, failure
       after 20 s, ICE restart by the caller at most every 5 s. (Done with 1.6.)

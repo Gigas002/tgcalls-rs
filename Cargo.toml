@@ -34,6 +34,8 @@ thiserror = "2"
 tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 tracing = { version = "0.1", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
+turn-client-proto = "0.8"
+turn-server-proto = "0.8"
 zeroize = { version = "1", features = ["derive"] }
 
 [workspace.lints.rust]

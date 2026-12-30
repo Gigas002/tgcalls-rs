@@ -1,4 +1,10 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::net::IpAddr;
+
+use turn_server_proto::api::TurnServerApi;
+use turn_server_proto::server::TurnServer;
+use turn_server_proto::types::prelude::DelayedTransmitBuild;
+use turn_server_proto::types::{Instant as ServerInstant, TransportType};
 
 use super::*;
 use crate::audio::signals;
@@ -8,11 +14,16 @@ use crate::server::ServerKind;
 
 const FRAME: Duration = Duration::from_millis(20);
 const SECOND: Duration = Duration::from_secs(1);
+/// Where the STUN and TURN server is.
+const HELPER: [u8; 4] = [192, 0, 2, 200];
 
 /// One device of a call, and what its user sees.
 struct Side {
     call: Call,
     address: SocketAddr,
+    /// What a router puts in its place, if there is one. It lets in only what comes from where
+    /// something was sent to.
+    outside: Option<SocketAddr>,
     timeout: Instant,
     events: Vec<Event>,
     /// The loudest sample of each of the last frames, over a syllable.
@@ -32,12 +43,18 @@ impl Side {
         Self {
             call,
             address: SocketAddr::from(([10, 0, 0, last], 4000)),
+            outside: None,
             timeout: now,
             events: Vec::new(),
             levels: VecDeque::new(),
             recorded: 0,
             heard: None,
         }
+    }
+
+    /// How others see it.
+    fn seen_as(&self) -> SocketAddr {
+        self.outside.unwrap_or(self.address)
     }
 
     fn record(&mut self) -> Vec<i16> {
@@ -136,6 +153,9 @@ struct World {
     /// Only TCP gets through.
     no_datagrams: bool,
     relays: Vec<(Server, Switchboard)>,
+    helper: TurnServer,
+    /// Whom each side has sent something.
+    known: BTreeSet<(usize, SocketAddr)>,
     /// How many packets went straight to the other side, and through relays.
     ways: [usize; 2],
     random: u64,
@@ -160,6 +180,8 @@ impl World {
             walled: false,
             no_datagrams: false,
             relays: settings.servers.iter().map(relay).collect(),
+            helper: TurnServer::new(TransportType::Udp, (HELPER, 3478).into(), "here".into()),
+            known: BTreeSet::new(),
             ways: [0; 2],
             random: 0x9e37_79b9_7f4a_7c15,
             inputs: 0,
@@ -202,72 +224,113 @@ impl World {
         self.cut || self.random % 100 < self.loss
     }
 
-    /// Whom a packet reaches, and how it looks there.
-    fn route(&mut self, packet: Packet) -> Option<(usize, Packet)> {
+    /// Whom a packet of a side reaches, and how it looks there.
+    fn route(&mut self, side: usize, packet: Packet) -> Vec<(usize, Packet)> {
         let tcp = packet.transport == Transport::Tcp;
-        if self.no_datagrams && !tcp {
-            return None;
+        if self.no_datagrams && !tcp || packet.source != self.sides[side].address {
+            return Vec::new();
         }
-        let find = |address| self.sides.iter().position(|side| side.address == address);
-        let from = find(packet.source)?;
-        if let Some(to) = find(packet.destination) {
-            self.ways[0] += 1;
-            return (to != from && !self.walled).then_some((to, packet));
+        self.known.insert((side, packet.destination));
+        let mut reached = Vec::new();
+        let source = self.sides[side].seen_as();
+        let mut on_the_way = vec![(source, packet.destination, packet.data)];
+        while let Some((source, destination, data)) = on_the_way.pop() {
+            let mut sides = self.sides.iter();
+            if let Some(to) = sides.position(|side| side.seen_as() == destination) {
+                let straight = source == self.sides[side].seen_as();
+                self.ways[usize::from(!straight)] += 1;
+                let hidden = self.sides[to].outside.is_some();
+                let let_in = !hidden || self.known.contains(&(to, source));
+                if let_in && !(straight && self.walled) {
+                    let packet = Packet {
+                        source,
+                        destination: self.sides[to].address,
+                        transport: packet.transport,
+                        data,
+                    };
+                    reached.push((to, packet));
+                }
+            } else if destination.ip() == IpAddr::from(HELPER) {
+                on_the_way.extend(self.ask_helper(source, destination, &data));
+            } else {
+                on_the_way.extend(self.ask_relay(tcp, source, destination, &data));
+            }
         }
-        let (ip, port) = (packet.destination.ip(), packet.destination.port());
-        let (server, switchboard) = self.relays.iter_mut().find(|(s, _)| {
-            is_tcp(s) == tcp
-                && s.port == port
-                && [s.ipv4.map(Into::into), s.ipv6.map(Into::into)].contains(&Some(ip))
+        reached
+    }
+
+    /// What a relay sends for a packet.
+    fn ask_relay(
+        &mut self,
+        tcp: bool,
+        source: SocketAddr,
+        relay: SocketAddr,
+        data: &[u8],
+    ) -> Option<(SocketAddr, SocketAddr, Vec<u8>)> {
+        let (server, switchboard) = self.relays.iter_mut().find(|(server, _)| {
+            is_tcp(server) == tcp && server.addresses().any(|address| address == relay)
         })?;
-        let (destination, data) = switchboard.receive(packet.source, &packet.data)?;
-        self.ways[1] += 1;
-        let ip = match destination {
-            SocketAddr::V4(_) => server.ipv4?.into(),
-            SocketAddr::V6(_) => server.ipv6?.into(),
-        };
-        let source = SocketAddr::new(ip, port);
-        let to = self
-            .sides
-            .iter()
-            .position(|side| side.address == destination)?;
-        let transport = packet.transport;
-        let packet = Packet {
+        let (destination, data) = switchboard.receive(source, data)?;
+        let same = |address: &SocketAddr| address.is_ipv4() == destination.is_ipv4();
+        let source = server.addresses().find(same)?;
+        Some((source, destination, data))
+    }
+
+    /// What the STUN and TURN server sends for a packet.
+    fn ask_helper(
+        &mut self,
+        source: SocketAddr,
+        destination: SocketAddr,
+        data: &[u8],
+    ) -> Vec<(SocketAddr, SocketAddr, Vec<u8>)> {
+        let now = ServerInstant::from_std(self.now);
+        let received = turn_server_proto::stun::agent::Transmit::new(
+            data,
+            TransportType::Udp,
             source,
             destination,
-            transport,
-            data,
-        };
-        Some((to, packet))
+        );
+        let answer = self.helper.recv(received, now);
+        let mut sent: Vec<_> = answer
+            .map(|answer| {
+                // turn-server-proto 0.8 sends the answer to a STUN question to itself.
+                let to = Some(answer.to).filter(|to| *to != destination);
+                (answer.from, to.unwrap_or(source), answer.data.build())
+            })
+            .into_iter()
+            .collect();
+        while let Some(more) = self.helper.poll_transmit(now) {
+            sent.push((more.from, more.to, more.data));
+        }
+        sent
     }
 
     /// Takes everything a side has to say.
     fn collect(&mut self, side: usize) {
         self.inputs += 1;
         loop {
-            let (at, to, mail) = match self.sides[side].call.poll(self.now) {
+            match self.sides[side].call.poll(self.now) {
                 Output::Timeout(at) => {
                     self.sides[side].timeout = at;
                     return;
                 }
-                Output::Event(event) => {
-                    self.sides[side].events.push(event);
-                    continue;
+                Output::Event(event) => self.sides[side].events.push(event),
+                Output::Signaling(data) => {
+                    self.send(self.signaling_delay, 1 - side, Mail::Signaling(data));
                 }
-                Output::Signaling(data) => (self.signaling_delay, 1 - side, Mail::Signaling(data)),
-                Output::Packet(packet) => {
-                    if self.lost() {
-                        continue;
+                Output::Packet(packet) if !self.lost() => {
+                    for (to, packet) in self.route(side, packet) {
+                        self.send(self.delay, to, Mail::Packet(packet));
                     }
-                    let Some((to, packet)) = self.route(packet) else {
-                        continue;
-                    };
-                    (self.delay, to, Mail::Packet(packet))
                 }
-            };
-            self.sent += 1;
-            self.mail.insert((self.now + at, self.sent), (to, mail));
+                Output::Packet(_) => {}
+            }
         }
+    }
+
+    fn send(&mut self, delay: Duration, to: usize, mail: Mail) {
+        self.sent += 1;
+        self.mail.insert((self.now + delay, self.sent), (to, mail));
     }
 
     fn run(&mut self, time: Duration) {
@@ -796,6 +859,51 @@ fn the_straight_way_is_preferred() {
     assert!(world.both_hear(), "{:?}", world.levels());
     let [straight, relayed] = world.ways;
     assert!(straight > 500 && relayed < 100, "{:?}", world.ways);
+}
+
+/// Both sides behind routers of their own, and what the servers say.
+fn hidden(settings: &Settings) -> World {
+    let mut world = World::new(settings);
+    for side in 0..2 {
+        let last = side as u8 + 1;
+        world.sides[side].address = ([192, 168, 0, 2], 4000).into();
+        world.sides[side].outside = Some(([203, 0, 113, last], 61_000).into());
+        world.add_host(side);
+    }
+    world
+}
+
+fn helped(kind: ServerKind) -> Settings {
+    Settings {
+        peer_to_peer: true,
+        servers: vec![Server {
+            id: 9,
+            ipv4: Some(HELPER.into()),
+            ipv6: None,
+            port: 3478,
+            kind,
+        }],
+    }
+}
+
+#[test]
+fn peers_behind_routers_find_each_other() {
+    let mut world = hidden(&helped(ServerKind::WebRtc { stun: true }));
+    world.run(SECOND * 5);
+    assert!(world.both_hear(), "{:?}", world.levels());
+    world.ways = [0; 2];
+    world.run(SECOND * 30);
+    assert!(world.both_hear(), "{:?}", world.levels());
+    // Nobody asks the server any more.
+    let [straight, helped] = world.ways;
+    assert!(straight > 2000 && helped == 0, "{:?}", world.ways);
+}
+
+#[test]
+fn peers_behind_routers_need_help() {
+    let mut world = hidden(&direct());
+    world.run(SECOND * 5);
+    assert_eq!(world.states(), [[], []]);
 }
 
 #[test]

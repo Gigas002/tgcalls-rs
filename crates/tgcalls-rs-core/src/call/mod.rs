@@ -295,7 +295,7 @@ impl Call {
 
     /// Takes a packet that came in. One that isn't part of the call is ignored.
     pub fn receive_packet(&mut self, now: Instant, packet: &Packet) {
-        let content = self.paths.unwrap(packet);
+        let content = self.paths.unwrap(now, packet);
         self.use_found(now);
         if let Some(packet) = content {
             self.receive_content(now, &packet);

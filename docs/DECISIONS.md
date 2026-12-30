@@ -376,3 +376,17 @@ allocator, which `str0m` doesn't have.
 **Decision**: `getrandom` for the tag in the name, which tells the two sides apart.
 **Why**: it asks the system and nothing else, and was compiled already. **Alternatives**:
 `rand` (a generator that isn't needed for one number per relay).
+
+## 2026-12-30 turn-client-proto for STUN and TURN
+
+**Decision**: `turn-client-proto` 0.8 speaks with STUN and TURN servers; `turn-server-proto`
+of the same project is one in the tests. **Why**: `str0m` leaves gathering addresses to its
+user, and its own STUN messages are made for checks between peers: they refuse a server's
+answer, which isn't signed, and can't ask for an allocation. This one does no IO, is pure
+Rust, and uses the RustCrypto crates we have. **Alternatives**: writing it ourselves (STUN
+is small, but TURN's allocations, permissions, channels and nonces are not); `turn` of
+`webrtc-rs` (does its own IO). **Cost**: 11 more crates; those that only the tests need come
+with the server.
+
+A STUN server is asked only if the call may go straight to the peer, and only until there is
+a connection: the packets of the call keep the way open then. The original asks all along.

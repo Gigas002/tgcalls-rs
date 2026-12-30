@@ -37,6 +37,18 @@ fn relays_are_counted_by_their_id() {
 }
 
 #[test]
+fn stun_servers_are_told_apart_and_not_counted() {
+    let stun = |id, stun| Server {
+        kind: ServerKind::WebRtc { stun },
+        ..server(id, false)
+    };
+    let servers = [stun(1, true), server(2, false), stun(3, false)];
+    assert_eq!(mirrors(&servers), [([192, 0, 2, 1], 598).into()]);
+    let numbers: Vec<_> = relays(&servers).iter().map(|relay| relay.number).collect();
+    assert_eq!(numbers, [1]);
+}
+
+#[test]
 fn a_number_has_to_fit_into_a_name() {
     let servers: Vec<_> = (0..300).map(|id| server(id, false)).collect();
     let numbers: Vec<_> = relays(&servers).iter().map(|relay| relay.number).collect();

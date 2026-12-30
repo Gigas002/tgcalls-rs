@@ -2,6 +2,7 @@
 //! WebRTC picks one. Its packets are made into what goes over the network here, and back.
 
 mod candidate;
+mod mirrors;
 mod relays;
 
 use std::borrow::Cow;
@@ -16,6 +17,7 @@ use super::{Packet, Settings};
 use crate::reflector::Name;
 use crate::{Error, Result, server};
 use candidate::CandidateLine;
+use mirrors::{Mirrored, Mirrors};
 use relays::{Received, Relays};
 
 #[cfg(test)]
@@ -28,6 +30,7 @@ pub(super) struct Paths {
     /// The addresses of this device.
     hosts: Vec<SocketAddr>,
     relays: Relays,
+    mirrors: Mirrors,
     found: VecDeque<Found>,
 }
 
@@ -44,10 +47,16 @@ pub(super) struct Found {
 
 impl Paths {
     pub(super) fn new(now: Instant, settings: &Settings) -> Self {
+        // Who may not tell its address needn't know what it looks like.
+        let mirrors = match settings.peer_to_peer {
+            true => server::mirrors(&settings.servers),
+            false => Vec::new(),
+        };
         Self {
             peer_to_peer: settings.peer_to_peer,
             hosts: Vec::new(),
             relays: Relays::new(now, server::relays(&settings.servers)),
+            mirrors: Mirrors::new(mirrors),
             found: VecDeque::new(),
         }
     }
@@ -65,6 +74,7 @@ impl Paths {
         let candidate =
             Candidate::host(local, Protocol::Udp).map_err(|_| Error::Address { address: local })?;
         self.relays.add_host(now, local)?;
+        self.mirrors.add_host(now, local);
         self.hosts.push(local);
         if self.peer_to_peer {
             self.found.extend(Found::new(local, local, candidate));
@@ -77,24 +87,34 @@ impl Paths {
         self.hosts.retain(|host| *host != local);
         self.found.retain(|found| found.local != local);
         self.relays.remove_host(local);
+        self.mirrors.remove_host(local);
     }
 
     /// The next address at which the peer can reach this device since the last call.
     pub(super) fn poll_found(&mut self) -> Option<Found> {
+        while let Some(Mirrored { local, outside }) = self.mirrors.poll_found() {
+            // Whatever a server says, it has to be an address.
+            let candidate = Candidate::server_reflexive(outside, local, Protocol::Udp).ok();
+            let found = candidate.and_then(|candidate| Found::new(local, outside, candidate));
+            self.found.extend(found);
+        }
         let found = self.found.pop_front();
         found.or_else(|| self.relays.poll_found()?.describe())
     }
 
     /// The next packet to a server that is due.
     pub(super) fn poll_packet(&mut self, now: Instant) -> Option<Packet> {
-        self.relays.poll_hello(now)
+        let hello = self.relays.poll_hello(now);
+        hello.or_else(|| self.mirrors.poll_question(now))
     }
 
     pub(super) fn poll_timeout(&self) -> Option<Instant> {
-        self.relays.poll_timeout()
+        let timeouts = [self.relays.poll_timeout(), self.mirrors.poll_timeout()];
+        timeouts.into_iter().flatten().min()
     }
 
     pub(super) fn handle_timeout(&mut self, now: Instant, connected: bool) -> Result<()> {
+        self.mirrors.set_connected(connected);
         self.relays.handle_timeout(now, connected)
     }
 
@@ -109,7 +129,14 @@ impl Paths {
     }
 
     /// The packet for WebRTC in one that came in; `None` if a server sent it for itself.
-    pub(super) fn unwrap<'a>(&mut self, packet: &'a Packet) -> Option<Cow<'a, Packet>> {
+    pub(super) fn unwrap<'a>(
+        &mut self,
+        now: Instant,
+        packet: &'a Packet,
+    ) -> Option<Cow<'a, Packet>> {
+        if self.mirrors.receive(now, packet) {
+            return None;
+        }
         match self.relays.receive(packet) {
             Received::Direct => Some(Cow::Borrowed(packet)),
             Received::Relayed(packet) => Some(Cow::Owned(packet)),

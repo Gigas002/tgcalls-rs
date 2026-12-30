@@ -48,7 +48,7 @@ fn an_address_is_told_only_if_it_may_be() {
             assert_eq!(found.candidate.addr(), local());
         }
         let hello = paths.poll_packet(now).unwrap();
-        assert!(paths.unwrap(&answer(hello)).is_none());
+        assert!(paths.unwrap(now, &answer(hello)).is_none());
         let relayed = paths.poll_found().unwrap();
         let (start, end) = (
             "candidate:1 1 udp 50331391 reflector-1-",
@@ -102,6 +102,6 @@ fn what_comes_straight_stays_as_it_is() {
         transport: Transport::Udp,
         data: b"straight".to_vec(),
     };
-    assert_eq!(paths.unwrap(&packet).as_deref(), Some(&packet));
+    assert_eq!(paths.unwrap(now, &packet).as_deref(), Some(&packet));
     assert_eq!(paths.wrap(answer(packet.clone())), Some(answer(packet)));
 }
