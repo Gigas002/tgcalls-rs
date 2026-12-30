@@ -223,5 +223,7 @@ impl Sockets {
 
 async fn open(address: IpAddr) -> io::Result<(SocketAddr, UdpSocket)> {
     let socket = UdpSocket::bind((address, 0)).await?;
+    // Until tokio has seen that it is, `try_send_to` drops everything.
+    socket.writable().await?;
     Ok((socket.local_addr()?, socket))
 }

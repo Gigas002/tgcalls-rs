@@ -35,7 +35,6 @@ async fn datagrams_go_out_through_the_socket_they_name() {
     let source = sockets.update(&[LOCAL]).await.new[0];
     let peer = UdpSocket::bind((LOCAL, 0)).await.unwrap();
     let destination = peer.local_addr().unwrap();
-    sockets.open[0].1.writable().await.unwrap();
     let now = Instant::now();
     for (source, data) in [(SocketAddr::new(LOCAL, 1), "not mine"), (source, "hello")] {
         let data = data.into();
