@@ -81,7 +81,7 @@ impl Cleaner {
     /// [`Error::Audio`] if it can't be used.
     pub fn play(&mut self, frame: &[i16; FRAME_LEN]) -> Result<()> {
         let mut unused = [0; PART_LEN];
-        for part in frame.chunks_exact(PART_LEN) {
+        for part in frame.as_chunks::<PART_LEN>().0 {
             self.inner
                 .process_render_i16(part, &mut unused)
                 .map_err(cleaning_error)?;
@@ -96,8 +96,9 @@ impl Cleaner {
     /// [`Error::Audio`] if it can't be used.
     pub fn clean(&mut self, frame: &mut [i16; FRAME_LEN]) -> Result<()> {
         let recorded = *frame;
-        let parts = recorded.chunks_exact(PART_LEN);
-        for (from, to) in parts.zip(frame.chunks_exact_mut(PART_LEN)) {
+        let (from, _) = recorded.as_chunks::<PART_LEN>();
+        let (to, _) = frame.as_chunks_mut::<PART_LEN>();
+        for (from, to) in from.iter().zip(to) {
             self.inner
                 .process_capture_i16(from, to)
                 .map_err(cleaning_error)?;
