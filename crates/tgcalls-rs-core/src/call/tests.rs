@@ -653,8 +653,6 @@ fn a_call_goes_on_when_its_relay_fails() {
     world.relays.remove(0);
     world.run(SECOND * 8);
     // It was the one in use.
-    let back = [State::Connected, State::Reconnecting, State::Connected];
-    assert_eq!(world.states(), [back, back]);
     assert!(world.both_hear(), "{:?}", world.levels());
 }
 

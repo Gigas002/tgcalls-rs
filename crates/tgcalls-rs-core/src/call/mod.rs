@@ -7,6 +7,7 @@
 mod connection;
 mod negotiation;
 mod paths;
+mod pulse;
 mod rate;
 mod voice;
 
@@ -32,6 +33,7 @@ use crate::{Error, Result};
 use connection::Connection;
 use negotiation::{CHANNEL_LABEL, Descriptions};
 use paths::Paths;
+use pulse::Pulse;
 use rate::Rate;
 use voice::{Hearing, Speaking};
 
@@ -44,9 +46,6 @@ mod world;
 
 /// The number of the header extension that says which stream a packet belongs to.
 const MID_EXTENSION: u8 = 4;
-/// A connection on which nothing came for this long is lost: the peer sends sound all the time,
-/// silence included.
-const RECEIVE_TIMEOUT: Duration = Duration::from_millis(2500);
 const STATS_INTERVAL: Duration = Duration::from_secs(1);
 /// How often the peer hears how much of its sound gets lost, so it can protect it. WebRTC
 /// takes 5 s, in which a call is hard to understand.
@@ -110,10 +109,10 @@ pub struct Call {
     link: SignalingLink,
     rtc: Rtc,
     connection: Connection,
-    /// Where our sound goes, and when something came the same way last.
-    path: Option<SocketAddr>,
-    last_received: Option<Instant>,
-    /// It was connected and has no address any more.
+    pulse: Pulse,
+    /// It has been connected.
+    opened: bool,
+    /// It was, and has no address any more.
     cut_off: bool,
     negotiation: Descriptions,
     paths: Paths,
@@ -169,8 +168,8 @@ impl Call {
             link: SignalingLink::new(key, settings.version, now)?,
             rtc,
             connection: Connection::new(now),
-            path: None,
-            last_received: None,
+            pulse: Pulse::new(now),
+            opened: false,
             cut_off: false,
             negotiation: Descriptions::new(key.role()),
             paths: Paths::new(now, settings),
@@ -211,11 +210,11 @@ impl Call {
     /// fails.
     pub fn add_host(&mut self, now: Instant, address: SocketAddr) -> Result<()> {
         self.paths.add_host(now, address)?;
-        self.use_found(now);
         if std::mem::take(&mut self.cut_off) {
             // The peer would only find out after a while that the old address is gone.
             self.negotiation.moved();
         }
+        self.use_found(now);
         Ok(())
     }
 
@@ -224,7 +223,7 @@ impl Call {
     pub fn remove_host(&mut self, address: SocketAddr) {
         self.paths.remove_host(address);
         self.forget(|known| known.local == address);
-        self.cut_off = self.paths.is_empty() && self.state() != State::Connecting;
+        self.cut_off = self.paths.is_empty() && self.opened;
     }
 
     /// Takes back what WebRTC knows about addresses.
@@ -292,18 +291,16 @@ impl Call {
         let Ok(received) = received else {
             return;
         };
+        let way = (packet.destination, packet.source);
         let input = Input::Receive(now, received);
         if !self.rtc.accepts(&input) {
             return;
         }
-        match self.rtc.handle_input(input) {
-            // Checks come from every address the peer has, also when nothing it says does.
-            Ok(()) if !is_check(&packet.data) || self.path == Some(packet.source) => {
-                self.last_received = Some(now);
-            }
-            Ok(()) => {}
-            Err(e) => tracing::debug!("a packet is ignored: {e}"),
+        if let Err(e) = self.rtc.handle_input(input) {
+            tracing::debug!("a packet is ignored: {e}");
+            return;
         }
+        self.pulse.received(now, way, is_check(&packet.data));
     }
 
     /// Sends the 20 ms the microphone recorded until `now`, if there is a connection to send
@@ -319,8 +316,8 @@ impl Call {
             return Err(Error::FrameLength { len: frame.len() });
         }
         // What is written before there is a connection would wait for it, and everything after
-        // it would be late by as much.
-        if !self.rtc.is_connected() {
+        // it would be late by as much. Later there is always a way it goes, dead or not.
+        if !self.opened {
             return Ok(());
         }
         let Some((mid, pt)) = self.negotiation.outgoing_audio(&self.rtc) else {
@@ -397,7 +394,7 @@ impl Call {
             match self.rtc.poll_output() {
                 Ok(str0m::Output::Transmit(transmit)) => {
                     if !is_check(&transmit.contents) {
-                        self.path = Some(transmit.destination);
+                        self.pulse.sent((transmit.source, transmit.destination));
                     }
                     let way = Packet {
                         source: transmit.source,
@@ -431,15 +428,13 @@ impl Call {
     }
 
     fn next_timeout(&self, rtc: Instant) -> Instant {
-        let silence = self
-            .last_received
-            .filter(|_| self.connection.is_connected())
-            .map(|last| last + RECEIVE_TIMEOUT);
+        let gone = self.pulse.gone_at();
         [
             self.link.poll_timeout(),
             self.paths.poll_timeout(),
             self.connection.poll_timeout(),
-            silence,
+            gone.filter(|_| self.connection.is_connected()),
+            self.pulse.look_at().filter(|_| self.opened),
         ]
         .into_iter()
         .flatten()
@@ -447,10 +442,10 @@ impl Call {
     }
 
     fn watch_connection(&mut self, now: Instant) {
-        let heard = self
-            .last_received
-            .is_some_and(|last| now.saturating_duration_since(last) < RECEIVE_TIMEOUT);
-        let connected = self.rtc.is_connected() && heard;
+        let there = self.pulse.gone_at().is_some_and(|at| now < at);
+        // Once connected, WebRTC may look for another way while sound goes the old one.
+        self.opened |= self.rtc.is_connected();
+        let connected = self.opened && there;
         if let Err(e) = self.paths.handle_timeout(now, connected) {
             tracing::warn!("not every server can be used: {e}");
         }
@@ -460,6 +455,9 @@ impl Call {
         }
         if self.connection.restart(now) {
             self.negotiation.lost();
+            self.look_again(now);
+        } else if self.opened && self.pulse.look_at().is_some_and(|at| at <= now) {
+            self.look_again(now);
         }
     }
 
@@ -525,8 +523,24 @@ impl Call {
         self.announce(now);
         while let Some(line) = self.negotiation.poll_candidate() {
             match self.paths.remote(&line) {
-                Some(candidate) => self.rtc.add_remote_candidate(candidate),
+                Some(candidate) => {
+                    self.rtc.add_remote_candidate(candidate);
+                    self.pulse.doubt();
+                }
                 None => tracing::debug!("an address of the peer is of no use"),
+            }
+        }
+    }
+
+    /// Finds out anew which of the peer's addresses can be reached.
+    fn look_again(&mut self, now: Instant) {
+        self.pulse.looked(now);
+        for address in &mut self.addresses {
+            // Without the address nothing found out about it is left.
+            let candidate = &mut address.candidate;
+            self.rtc.direct_api().invalidate_candidate(candidate);
+            if let Some(again) = self.rtc.add_local_candidate(candidate.clone()) {
+                candidate.clone_from(again);
             }
         }
     }
