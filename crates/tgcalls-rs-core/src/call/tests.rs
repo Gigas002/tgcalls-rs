@@ -1,5 +1,6 @@
 use super::world::*;
 use super::*;
+use crate::audio::codec::DEFAULT_BITRATE;
 use crate::server::ServerKind;
 
 #[test]
@@ -38,6 +39,19 @@ fn sound_survives_a_bad_network() {
         let whole = stats.played + stats.recovered;
         assert!(whole > 800 && stats.recovered > 20, "{stats:?}");
         assert!(stats.concealed < whole / 10, "{stats:?}");
+    }
+}
+
+#[test]
+fn a_call_takes_little_more_than_its_sound() {
+    let mut world = World::with_hosts();
+    world.run(SECOND * 5);
+    world.bits = [0; 2];
+    world.run(SECOND * 10);
+    // 61 bytes come around each of the 50 packets of a second.
+    let sound = DEFAULT_BITRATE + 61 * 8 * 50;
+    for bits in world.bits.map(|bits| bits / 10) {
+        assert!(bits < sound, "{bits} of {sound}");
     }
 }
 

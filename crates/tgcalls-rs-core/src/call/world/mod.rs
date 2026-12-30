@@ -132,6 +132,9 @@ enum Mail {
     Packet(Packet),
 }
 
+/// What IPv4 and UDP put before each datagram.
+const DATAGRAM_HEADERS: usize = 28;
+
 /// Two calls and the network between them, in a time of its own.
 pub(super) struct World {
     pub(super) now: Instant,
@@ -145,6 +148,8 @@ pub(super) struct World {
     /// How many packets in a hundred get lost.
     pub(super) loss: u64,
     pub(super) cut: bool,
+    /// How many bits each side has sent.
+    pub(super) bits: [u32; 2],
     /// Nothing gets through from one side straight to the other.
     pub(super) walled: bool,
     /// Only TCP gets through.
@@ -174,6 +179,7 @@ impl World {
             signaling_delay: Duration::from_millis(100),
             loss: 0,
             cut: false,
+            bits: [0; 2],
             walled: false,
             no_datagrams: false,
             relays: settings.servers.iter().map(relay).collect(),
@@ -287,12 +293,15 @@ impl World {
                 Output::Signaling(data) => {
                     self.send(self.signaling_delay, 1 - side, Mail::Signaling(data));
                 }
-                Output::Packet(packet) if !self.lost() => {
+                Output::Packet(packet) => {
+                    self.bits[side] += (packet.data.len() + DATAGRAM_HEADERS) as u32 * 8;
+                    if self.lost() {
+                        continue;
+                    }
                     for (to, packet) in self.route(side, packet) {
                         self.send(self.delay, to, Mail::Packet(packet));
                     }
                 }
-                Output::Packet(_) => {}
             }
         }
     }

@@ -19,7 +19,7 @@ use str0m::channel::ChannelId;
 use str0m::format::Codec;
 use str0m::media::{Direction, MediaKind, Mid, Pt};
 use str0m::net::Receive;
-use str0m::rtp::{RtpWrite, SeqNo};
+use str0m::rtp::{Extension, RtpWrite, SeqNo};
 use str0m::{Candidate, Input, Rtc, RtcError};
 
 use crate::audio::FRAME_LEN;
@@ -47,6 +47,8 @@ pub const SUPPORTED_VERSIONS: [&str; 1] = ["11.0.0"];
 /// The name of the data channel peers tell each other their state on, and of their streams.
 const CHANNEL_LABEL: &str = "data";
 const STREAM_ID: &str = "0";
+/// The number of the header extension that says which stream a packet belongs to.
+const MID_EXTENSION: u8 = 4;
 /// A connection on which nothing came for this long is lost: the peer sends sound all the time,
 /// silence included.
 const RECEIVE_TIMEOUT: Duration = Duration::from_millis(2500);
@@ -186,6 +188,10 @@ impl Call {
         let rtc = Rtc::builder()
             .clear_codecs()
             .enable_opus(true, false)
+            // The others are for estimates of the bandwidth, which cost a voice call a quarter
+            // of what it sends: twelve bytes in each packet, and reports on the peer's packets.
+            .clear_extension_map()
+            .set_extension(MID_EXTENSION, Extension::RtpMid)
             .set_rtp_mode(true)
             .set_stats_interval(Some(STATS_INTERVAL))
             .set_rtcp_report_interval_audio(REPORT_INTERVAL)
