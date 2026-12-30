@@ -123,7 +123,7 @@ runs before a push.
 
 ### 2. Private voice calls, complete
 
-- [ ] 2.1 `reflector/`: framing and candidates; test: vectors from the original's layout.
+- [x] 2.1 `reflector/`: framing and candidates; test: vectors from the original's layout.
 - [ ] 2.2 Reflectors over UDP in the driver, a local reflector, `--relay`.
 - [ ] 2.3 Reflectors over TCP.
 - [ ] 2.4 STUN servers: server-reflexive candidates.
