@@ -12,7 +12,7 @@ fn trial(loss: f64, delay: u64) -> Trial {
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn both_sides_are_heard_and_the_delay_is_found() {
     let report = try_call(trial(0.0, 40)).await.unwrap();
     assert!(report.connected_after.is_some());
@@ -25,7 +25,7 @@ async fn both_sides_are_heard_and_the_delay_is_found() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn lost_packets_are_noticed() {
     let mut trial = trial(0.2, 5);
     trial.signaling_loss = 0.2;

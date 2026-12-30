@@ -13,9 +13,9 @@ use tgcalls_rs_core::call::State;
 use tgcalls_rs_core::key::{CallKey, KEY_LEN, Role};
 use tokio::sync::mpsc;
 
-use crate::Result;
 use crate::call::{Call, CallEvent, Microphone, Ports, Speaker, Statistics};
 use crate::network::{Conditions, Dice, Interfaces};
+use crate::{Result, clock};
 
 #[cfg(test)]
 mod tests;
@@ -69,7 +69,7 @@ pub struct Experience {
 ///
 /// [`Error`](crate::Error) if the calls can't be set up or break down.
 pub async fn try_call(trial: Trial) -> Result<Report> {
-    let start = Instant::now();
+    let start = clock::now();
     let (to_caller, to_callee) = (Line::default(), Line::default());
     let mut caller = Peer::new(Role::Caller, trial.conditions, &to_callee, &to_caller)?;
     let mut callee = Peer::new(Role::Callee, trial.conditions, &to_caller, &to_callee)?;
@@ -202,7 +202,7 @@ struct Mouth {
 impl Microphone for Mouth {
     fn record(&mut self, frame: &mut [i16; FRAME_LEN]) {
         // A frame is what was said until now.
-        let start = Instant::now().checked_sub(samples(FRAME_LEN));
+        let start = clock::now().checked_sub(samples(FRAME_LEN));
         for (i, sample) in frame.iter_mut().enumerate() {
             let position = self.sample % (2 * SYLLABLE);
             if position == 0 {
@@ -241,7 +241,7 @@ struct Ear {
 
 impl Speaker for Ear {
     fn play(&mut self, frame: &[i16; FRAME_LEN]) {
-        let now = Instant::now();
+        let now = clock::now();
         for (i, sample) in frame.iter().enumerate() {
             if sample.unsigned_abs() < LOUD {
                 self.quiet += 1;

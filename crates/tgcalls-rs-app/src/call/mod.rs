@@ -12,7 +12,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 use crate::network::{Conditions, Datagram, Interfaces, Sockets, SystemInterfaces};
-use crate::{Error, Result};
+use crate::{Error, Result, clock};
 
 #[cfg(test)]
 mod tests;
@@ -120,7 +120,7 @@ impl Call {
         ports: Ports,
         network_check: Duration,
     ) -> Result<(Self, mpsc::UnboundedReceiver<CallEvent>)> {
-        let call = tgcalls_rs_core::Call::new(key, Instant::now())?;
+        let call = tgcalls_rs_core::Call::new(key, clock::now())?;
         let (commands, inbox) = mpsc::channel(COMMANDS);
         // Not bounded, for a call can't wait: what it says is little, whoever sends it packets.
         let (events, receiver) = mpsc::unbounded_channel();
@@ -192,12 +192,12 @@ struct Driver {
 impl Driver {
     async fn run(mut self, mut inbox: mpsc::Receiver<Command>) -> Statistics {
         let mut buffer = vec![0; MAX_DATAGRAM];
-        let mut next_frame = Instant::now();
+        let mut next_frame = clock::now();
         let mut next_check = next_frame;
         let sleep = tokio::time::sleep(Duration::ZERO);
         tokio::pin!(sleep);
         loop {
-            let now = Instant::now();
+            let now = clock::now();
             if now >= next_check {
                 next_check = now + self.network_check;
                 self.follow_network(now).await;
@@ -223,11 +223,11 @@ impl Driver {
                     self.statistics.bytes.1 += len as u64;
                     let data = buffer[..len].to_vec();
                     let packet = Packet { source, destination, data };
-                    self.call.receive_packet(Instant::now(), &packet);
+                    self.call.receive_packet(clock::now(), &packet);
                 }
                 () = &mut sleep => {}
             }
-            let now = Instant::now();
+            let now = clock::now();
             if now >= timeout {
                 self.call.handle_timeout(now);
             }
@@ -238,7 +238,7 @@ impl Driver {
 
     fn obey(&mut self, command: Command) {
         match command {
-            Command::Signaling(data) => self.call.receive_signaling(Instant::now(), &data),
+            Command::Signaling(data) => self.call.receive_signaling(clock::now(), &data),
             Command::Muted(muted) => self.call.set_muted(muted),
             Command::LowBattery(low_battery) => self.call.set_low_battery(low_battery),
         }

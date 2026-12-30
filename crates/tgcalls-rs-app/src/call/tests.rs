@@ -85,7 +85,7 @@ async fn until(a: &mut Side, b: &mut Side, wanted: &CallEvent) {
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn two_calls_on_this_device_hear_each_other() {
     let mut caller = Side::new(Role::Caller);
     let mut callee = Side::new(Role::Callee);
@@ -111,7 +111,7 @@ async fn two_calls_on_this_device_hear_each_other() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_call_moves_to_another_address() {
     let mut caller = Side::new(Role::Caller);
     let mut callee = Side::new(Role::Callee);
@@ -134,7 +134,7 @@ async fn a_call_moves_to_another_address() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_call_takes_no_commands_after_a_port_failed() {
     struct Broken;
     impl Microphone for Broken {
@@ -149,7 +149,7 @@ async fn a_call_takes_no_commands_after_a_port_failed() {
     assert!(matches!(call.stop().await, Err(Error::Over)));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_dropped_call_ends() {
     let mut side = Side::new(Role::Callee);
     side.network.0.lock().unwrap().clear();
