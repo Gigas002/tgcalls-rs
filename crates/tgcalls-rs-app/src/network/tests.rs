@@ -38,12 +38,14 @@ async fn datagrams_go_out_through_the_socket_they_name() {
     let now = Instant::now();
     for (source, data) in [(SocketAddr::new(LOCAL, 1), "not mine"), (source, "hello")] {
         let data = data.into();
-        let datagram = Datagram {
+        let transport = Transport::Udp;
+        let packet = Packet {
             source,
             destination,
+            transport,
             data,
         };
-        sockets.send(now, datagram);
+        sockets.send(now, packet);
     }
     let mut buffer = [0; 100];
     let (len, from) = peer.recv_from(&mut buffer).await.unwrap();
@@ -59,11 +61,17 @@ async fn datagrams_come_in_on_every_socket() {
     sockets.open.append(&mut more.open);
     let peer = UdpSocket::bind((LOCAL, 0)).await.unwrap();
     let source = peer.local_addr().unwrap();
-    let mut buffer = [0; 4];
+    let mut buffer = [0; 8];
     for index in [1, 0, 1] {
         let local = sockets.open[index].0;
-        peer.send_to(b"too long", local).await.unwrap();
-        assert_eq!(sockets.receive(&mut buffer).await, (local, source, 4));
+        peer.send_to(b"too long to fit", local).await.unwrap();
+        let packet = Packet {
+            source,
+            destination: local,
+            transport: Transport::Udp,
+            data: b"too long".to_vec(),
+        };
+        assert_eq!(sockets.receive(&mut buffer).await, Arrival::Packet(packet));
     }
 }
 
@@ -78,12 +86,13 @@ async fn a_bad_network_loses_and_delays() {
     let start = Instant::now();
     let nowhere = SocketAddr::new(LOCAL, 1);
     for n in 0..1000 {
-        let datagram = Datagram {
+        let packet = Packet {
             source: nowhere,
             destination: nowhere,
+            transport: Transport::Udp,
             data: Vec::new(),
         };
-        sockets.send(start + Duration::from_millis(n), datagram);
+        sockets.send(start + Duration::from_millis(n), packet);
     }
     assert!(
         (700..800).contains(&sockets.late.len()),

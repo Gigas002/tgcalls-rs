@@ -5,14 +5,13 @@ use std::time::{Duration, Instant};
 
 use tgcalls_rs_core::audio::FRAME_LEN;
 use tgcalls_rs_core::audio::jitter::JitterStats;
-use tgcalls_rs_core::call::{Event, Output, Packet, Settings, State};
+use tgcalls_rs_core::call::{Event, Output, Settings, State};
 use tgcalls_rs_core::key::CallKey;
-use tgcalls_rs_core::reflector::Transport;
 use tgcalls_rs_core::signaling::MediaState;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
-use crate::network::{Conditions, Datagram, Interfaces, MAX_DATAGRAM, Sockets, SystemInterfaces};
+use crate::network::{Arrival, Conditions, Interfaces, MAX_DATAGRAM, Sockets, SystemInterfaces};
 use crate::{Error, Result, clock};
 
 #[cfg(test)]
@@ -78,7 +77,7 @@ pub enum CallEvent {
 /// What a call did, for `phone.saveCallDebug` and the curious.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Statistics {
-    /// Datagrams sent and received.
+    /// Packets sent and received.
     pub packets: (u64, u64),
     /// Bytes sent and received.
     pub bytes: (u64, u64),
@@ -219,14 +218,7 @@ impl Driver {
                     Some(command) => self.obey(command),
                     None => break,
                 },
-                (destination, source, len) = self.sockets.receive(&mut buffer) => {
-                    self.statistics.packets.1 += 1;
-                    self.statistics.bytes.1 += len as u64;
-                    let data = buffer[..len].to_vec();
-                    let transport = Transport::Udp;
-                    let packet = Packet { source, destination, transport, data };
-                    self.call.receive_packet(clock::now(), &packet);
-                }
+                arrival = self.sockets.receive(&mut buffer) => self.take(arrival),
                 () = &mut sleep => {}
             }
             let now = clock::now();
@@ -236,6 +228,18 @@ impl Driver {
         }
         self.statistics.hearing = self.call.hearing_stats();
         self.statistics
+    }
+
+    fn take(&mut self, arrival: Arrival) {
+        let now = clock::now();
+        match arrival {
+            Arrival::Packet(packet) => {
+                self.statistics.packets.1 += 1;
+                self.statistics.bytes.1 += packet.data.len() as u64;
+                self.call.receive_packet(now, &packet);
+            }
+            Arrival::Disconnected { local, server } => self.call.disconnected(now, local, server),
+        }
     }
 
     fn obey(&mut self, command: Command) {
@@ -273,17 +277,10 @@ impl Driver {
         loop {
             let event = match self.call.poll(now) {
                 Output::Timeout(at) => return at,
-                // Connections by TCP aren't made yet.
-                Output::Packet(packet) if packet.transport == Transport::Tcp => continue,
                 Output::Packet(packet) => {
                     self.statistics.packets.0 += 1;
                     self.statistics.bytes.0 += packet.data.len() as u64;
-                    let datagram = Datagram {
-                        source: packet.source,
-                        destination: packet.destination,
-                        data: packet.data,
-                    };
-                    self.sockets.send(now, datagram);
+                    self.sockets.send(now, packet);
                     continue;
                 }
                 Output::Signaling(data) => CallEvent::Signaling(data),

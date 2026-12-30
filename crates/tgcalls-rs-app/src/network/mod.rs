@@ -1,8 +1,11 @@
 //! This device's place in the network: a socket for each family of addresses it has, on the
-//! address the system itself would use.
+//! address the system itself would use, and connections by TCP from there.
 //!
 //! Only that address is found, by asking the system for a route: a list of all interfaces
 //! would tell the peer more about the device than it needs.
+
+pub(crate) mod frames;
+mod streams;
 
 use std::collections::VecDeque;
 use std::io;
@@ -10,8 +13,12 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::task::Poll;
 use std::time::{Duration, Instant};
 
+use tgcalls_rs_core::call::Packet;
+use tgcalls_rs_core::reflector::Transport;
 use tokio::io::ReadBuf;
 use tokio::net::UdpSocket;
+
+use streams::Streams;
 
 #[cfg(test)]
 mod tests;
@@ -54,11 +61,11 @@ fn source_for(destination: IpAddr) -> Option<IpAddr> {
     (!address.is_unspecified() && !address.is_loopback()).then_some(address)
 }
 
-/// A worse network than the real one, to try calls in: what happens to the datagrams a call
+/// A worse network than the real one, to try calls in: what happens to the packets a call
 /// sends.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Conditions {
-    /// The share that gets lost, from 0 to 1.
+    /// The share of datagrams that gets lost, from 0 to 1. By TCP nothing does.
     pub loss: f64,
     /// How much later the others are sent.
     pub delay: Duration,
@@ -102,18 +109,22 @@ impl Dice {
 #[derive(Debug)]
 pub(crate) struct Sockets {
     open: Vec<(SocketAddr, UdpSocket)>,
+    streams: Streams,
     dice: Dice,
     delay: Duration,
-    /// Datagrams that are sent later, and when.
-    late: VecDeque<(Instant, Datagram)>,
+    /// Packets that are sent later, and when.
+    late: VecDeque<(Instant, Packet)>,
 }
 
-/// A datagram on its way out.
-#[derive(Debug)]
-pub(crate) struct Datagram {
-    pub(crate) source: SocketAddr,
-    pub(crate) destination: SocketAddr,
-    pub(crate) data: Vec<u8>,
+/// What came in.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Arrival {
+    Packet(Packet),
+    /// There is no connection by TCP any more.
+    Disconnected {
+        local: SocketAddr,
+        server: SocketAddr,
+    },
 }
 
 /// What changed in [`Sockets::update`].
@@ -128,6 +139,7 @@ impl Sockets {
     pub(crate) fn new(conditions: Conditions) -> Self {
         Self {
             open: Vec::new(),
+            streams: Streams::new(),
             dice: Dice::new(conditions.loss, conditions.seed),
             delay: conditions.delay,
             late: VecDeque::new(),
@@ -140,6 +152,7 @@ impl Sockets {
         self.open.retain(|(local, _)| {
             let kept = addresses.contains(&local.ip());
             if !kept {
+                self.streams.close(*local);
                 changes.lost.push(*local);
             }
             kept
@@ -159,16 +172,21 @@ impl Sockets {
         changes
     }
 
-    /// Waits for a datagram on any of the sockets: where it came to, where from, and how many
-    /// bytes of `buffer` it takes.
-    pub(crate) async fn receive(&self, buffer: &mut [u8]) -> (SocketAddr, SocketAddr, usize) {
+    /// Waits for something to come in. `buffer` is for its use, and has to take the longest
+    /// datagram.
+    pub(crate) async fn receive(&mut self, buffer: &mut [u8]) -> Arrival {
         std::future::poll_fn(|cx| {
             for (local, socket) in &self.open {
                 loop {
                     let mut buffer = ReadBuf::new(buffer);
                     match socket.poll_recv_from(cx, &mut buffer) {
                         Poll::Ready(Ok(source)) => {
-                            return Poll::Ready((*local, source, buffer.filled().len()));
+                            return Poll::Ready(Arrival::Packet(Packet {
+                                source,
+                                destination: *local,
+                                transport: Transport::Udp,
+                                data: buffer.filled().to_vec(),
+                            }));
                         }
                         // About a datagram sent before (on Windows): there may be more.
                         Poll::Ready(Err(e)) if e.kind() == io::ErrorKind::ConnectionReset => {}
@@ -180,42 +198,44 @@ impl Sockets {
                     }
                 }
             }
-            Poll::Pending
+            self.streams.poll_receive(cx)
         })
         .await
     }
 
-    /// Sends a datagram, now or when the network's conditions say.
-    pub(crate) fn send(&mut self, now: Instant, datagram: Datagram) {
-        if self.dice.loses() {
+    /// Sends a packet, now or when the network's conditions say.
+    pub(crate) fn send(&mut self, now: Instant, packet: Packet) {
+        if packet.transport == Transport::Udp && self.dice.loses() {
             return;
         }
         if self.delay.is_zero() {
-            self.send_now(&datagram);
+            self.send_now(&packet);
         } else {
-            self.late.push_back((now + self.delay, datagram));
+            self.late.push_back((now + self.delay, packet));
         }
     }
 
     /// Sends what was held back until `now`, and returns when there is more.
     pub(crate) fn send_late(&mut self, now: Instant) -> Option<Instant> {
-        while let Some((at, datagram)) = self.late.pop_front() {
+        while let Some((at, packet)) = self.late.pop_front() {
             if at > now {
-                self.late.push_front((at, datagram));
+                self.late.push_front((at, packet));
                 return Some(at);
             }
-            self.send_now(&datagram);
+            self.send_now(&packet);
         }
         None
     }
 
-    /// Sends a datagram, or drops it if the system can't take it now, as a network would.
-    fn send_now(&self, datagram: &Datagram) {
-        let from = |(local, _): &&(SocketAddr, UdpSocket)| *local == datagram.source;
+    /// Sends a packet, or drops it if the system can't take it now, as a network would.
+    fn send_now(&mut self, packet: &Packet) {
+        let from = |(local, _): &&(SocketAddr, UdpSocket)| *local == packet.source;
         let Some((_, socket)) = self.open.iter().find(from) else {
             return;
         };
-        if let Err(e) = socket.try_send_to(&datagram.data, datagram.destination) {
+        if packet.transport == Transport::Tcp {
+            self.streams.send(packet);
+        } else if let Err(e) = socket.try_send_to(&packet.data, packet.destination) {
             tracing::debug!("a datagram is dropped: {e}");
         }
     }
