@@ -21,6 +21,7 @@ fn relays() -> Relays {
             relay(1, "2001:db8::1"),
             relay(2, "192.0.2.2"),
         ],
+        None,
     )
 }
 
@@ -53,6 +54,29 @@ fn a_host_greets_the_relays_it_can_reach() {
         (relays.poll_timeout(), relays.poll_hello(next)),
         (None, None)
     );
+}
+
+#[test]
+fn sides_that_know_their_names_find_each_other_at_every_relay() {
+    let now = Instant::now();
+    for (role, own, peer) in [(Role::Caller, 1, 2), (Role::Callee, 2, 1)] {
+        let mut relays = Relays::new(now, vec![relay(7, "192.0.2.1")], Some(role));
+        let local = "10.0.0.1:4000".parse().unwrap();
+        relays.add_host(now, local).unwrap();
+        let hello = relays.poll_hello(now).unwrap();
+        relays.receive(&answer(hello));
+        let found = relays.poll_found().unwrap();
+        let name = |tag| Name {
+            number: 7,
+            tag: NonZeroU32::new(tag).unwrap(),
+        };
+        assert_eq!((found.name, found.peer), (name(own), Some(name(peer))));
+        let Told::Us(candidate) = found.describe().unwrap().told else {
+            panic!("the peer would be told");
+        };
+        assert_eq!(candidate.addr(), name(peer).address(PORT));
+        assert!(!relays.serve(name(peer), PORT));
+    }
 }
 
 #[test]
@@ -149,7 +173,7 @@ fn tcp_is_for_when_nothing_else_connects() {
         ..relay(2, "192.0.2.2")
     };
     let server = tcp.address;
-    let mut relays = Relays::new(start, vec![relay(1, "192.0.2.1"), tcp]);
+    let mut relays = Relays::new(start, vec![relay(1, "192.0.2.1"), tcp], None);
     let [local, other] = [4000, 5000].map(|port| ([10, 0, 0, 1], port).into());
     let hellos = |relays: &mut Relays, now, connected| {
         relays.handle_timeout(now, connected).unwrap();

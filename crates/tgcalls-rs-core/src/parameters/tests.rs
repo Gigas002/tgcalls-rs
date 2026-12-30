@@ -9,6 +9,8 @@ fn what_is_on_is_read() {
     assert!(!read.newest_signaling && read.signaling_without_sctp);
     let read = Parameters::from_json(r#"{"network_use_mtproto":true}"#);
     assert!(!read.newest_signaling && read.without_handshake);
+    let read = Parameters::from_json(r#"{"network_standalone_reflectors":true}"#);
+    assert!(!read.newest_signaling && read.known_relay_names);
 }
 
 #[test]

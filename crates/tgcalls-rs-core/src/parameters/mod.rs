@@ -19,6 +19,9 @@ pub struct Parameters {
     /// `network_use_mtproto`: what goes from peer to peer is encrypted with the call's key,
     /// and there is no handshake of DTLS.
     pub without_handshake: bool,
+    /// `network_standalone_reflectors`: in versions with channels, the names of both sides at a
+    /// relay are known from the start, and the peers don't tell each other.
+    pub known_relay_names: bool,
 }
 
 impl Parameters {
@@ -32,6 +35,7 @@ impl Parameters {
             newest_signaling: is_on("network_kcp_experiment"),
             signaling_without_sctp: is_on("network_signaling_nosctp"),
             without_handshake: is_on("network_use_mtproto"),
+            known_relay_names: is_on("network_standalone_reflectors"),
         }
     }
 }

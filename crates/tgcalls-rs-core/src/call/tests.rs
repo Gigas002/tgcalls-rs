@@ -574,7 +574,8 @@ fn a_relay_carries_a_call_that_may_not_go_straight() {
         let own = side.address.ip().to_string();
         assert_eq!(side.call.addresses.len(), 3);
         for address in &side.call.addresses {
-            assert!(!address.line.contains(&own), "{address:?}");
+            let line = address.line.as_ref().unwrap();
+            assert!(!line.contains(&own), "{address:?}");
         }
     }
 }
@@ -628,7 +629,7 @@ fn peers_behind_routers_need_help() {
 fn told(side: &Side) -> Vec<&str> {
     let announced = side.call.addresses[..side.call.announced].iter();
     announced
-        .filter_map(|known| Some(known.line.split_once(" typ ")?.1))
+        .filter_map(|known| Some(known.line.as_ref()?.split_once(" typ ")?.1))
         .collect()
 }
 
@@ -732,6 +733,29 @@ fn a_relayed_call_goes_on_in_another_network() {
         world.run(SECOND);
         assert!(world.both_hear(), "{side}: {:?}", world.levels());
         world.run(SECOND * 10);
+        assert_eq!(world.states(), [[State::Connected], [State::Connected]]);
+    }
+}
+
+#[test]
+fn peers_that_know_their_names_at_relays_say_nothing_of_them() {
+    for version in KINDS {
+        let mut settings = Settings {
+            version,
+            ..relayed(2)
+        };
+        settings.parameters.known_relay_names = true;
+        let mut world = World::with(&settings);
+        world.run(SECOND * 5);
+        assert!(world.both_hear(), "{version}: {:?}", world.levels());
+        for side in &world.sides {
+            // Where the peers send descriptions they aren't asked for this.
+            let announced = if version.has_descriptions() { 2 } else { 0 };
+            assert_eq!(told(side).len(), announced, "{version}");
+        }
+        world.move_host(1, SocketAddr::from(([10, 0, 1, 2], 5000)));
+        world.run(SECOND * 5);
+        assert!(world.both_hear(), "{version}: {:?}", world.levels());
         assert_eq!(world.states(), [[State::Connected], [State::Connected]]);
     }
 }

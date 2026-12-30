@@ -11,7 +11,9 @@ use std::time::{Duration, Instant};
 use str0m::Candidate;
 use str0m::net::Protocol;
 
-use super::{Found, Packet, Received};
+use super::candidate::CandidateLine;
+use super::{Found, Packet, Received, Told};
+use crate::key::Role;
 use crate::reflector::{Name, Reflector, Relay, Transport};
 use crate::{Error, Result};
 
@@ -30,6 +32,8 @@ const TCP_DELAY: Duration = Duration::from_secs(1);
 #[derive(Debug)]
 pub(super) struct Relays {
     relays: Vec<Relay>,
+    /// Which side this is, if that is all that names it.
+    known_as: Option<Role>,
     hosts: Vec<Host>,
     /// When to turn to TCP, while there are relays for it that aren't used yet.
     tcp_at: Option<Instant>,
@@ -53,18 +57,21 @@ pub(super) struct FoundRelay {
     local: SocketAddr,
     /// What stands for it and all its relays.
     stand_in: SocketAddr,
-    /// What this side is called there.
+    /// What this side is called there, and the peer if that is known.
     name: Name,
+    peer: Option<Name>,
     /// The relay's port, which belongs to the name.
     port: u16,
     transport: Transport,
 }
 
 impl Relays {
-    pub(super) fn new(now: Instant, relays: Vec<Relay>) -> Self {
+    /// `known_as` is given if both sides know what they are called.
+    pub(super) fn new(now: Instant, relays: Vec<Relay>, known_as: Option<Role>) -> Self {
         let tcp = relays.iter().any(|relay| relay.transport == Transport::Tcp);
         Self {
             relays,
+            known_as,
             tcp_at: tcp.then_some(now + TCP_DELAY),
             hosts: Vec::new(),
             counted: 0,
@@ -98,9 +105,13 @@ impl Relays {
             if relay.transport != transport || !reachable {
                 continue;
             }
-            let reflector = Reflector::new(relay.clone(), random_tag()?, now);
+            let tag = match self.known_as {
+                Some(role) => known_tag(role),
+                None => random_tag()?,
+            };
+            let reflector = Reflector::new(relay.clone(), tag, now);
             if reflector.is_ready() {
-                self.found.push_back(host.found(&reflector));
+                self.found.push_back(host.found(&reflector, self.known_as));
             }
             host.reflectors.push(reflector);
         }
@@ -140,7 +151,8 @@ impl Relays {
     /// Whether the peer can be reached at a name with this port.
     pub(super) fn serve(&self, name: Name, port: u16) -> bool {
         let same = |relay: &Relay| (relay.number, relay.address.port()) == (name.number, port);
-        self.relays.iter().any(same)
+        // A name that is known already only comes from a peer that thinks it isn't.
+        self.known_as.is_none() && self.relays.iter().any(same)
     }
 
     /// The next relay that has answered since the last call.
@@ -202,7 +214,8 @@ impl Relays {
             let received = reflector.receive(&packet.data);
             let port = packet.source.port();
             if !known && reflector.is_ready() {
-                self.found.push_back(host.found(&host.reflectors[index]));
+                self.found
+                    .push_back(host.found(&host.reflectors[index], self.known_as));
             }
             return received.map_or(Received::Nothing, |(from, data)| {
                 Received::Relayed(Packet {
@@ -218,11 +231,15 @@ impl Relays {
 }
 
 impl Host {
-    fn found(&self, reflector: &Reflector) -> FoundRelay {
+    fn found(&self, reflector: &Reflector, known_as: Option<Role>) -> FoundRelay {
         FoundRelay {
             local: self.local,
             stand_in: self.stand_in,
             name: reflector.name(),
+            peer: known_as.map(|role| Name {
+                tag: known_tag(role.peer()),
+                ..reflector.name()
+            }),
             port: reflector.relay().port(),
             transport: reflector.transport(),
         }
@@ -240,14 +257,21 @@ impl FoundRelay {
         };
         let number = self.name.number;
         let priority = (preference << 24) + ((65535 - u32::from(number)) << 8) + 255;
-        let (name, port) = (self.name, self.port);
+        let (name, port) = (self.peer.unwrap_or(self.name), self.port);
         let line = format!(
             "candidate:{number} 1 udp {priority} {name} {port} typ relay raddr 0.0.0.0 rport 0"
         );
+        let told = match self.peer {
+            None => Told::Peer(line),
+            Some(peer) => {
+                let line = CandidateLine::parse(&line)?.plain(peer.address(port), PROTOCOL);
+                Told::Us(Candidate::from_sdp_string(&line).ok()?)
+            }
+        };
         Some(Found {
             local: self.local,
             candidate,
-            line,
+            told,
         })
     }
 }
@@ -255,6 +279,14 @@ impl FoundRelay {
 /// Whether an address stands for the relays, those from a former address included.
 fn is_stand_in(address: SocketAddr) -> bool {
     matches!(address, SocketAddr::V6(v6) if v6.ip().segments()[..6] == [0x100, 0, 0, 0, 0, 0xffff])
+}
+
+/// What a side calls itself if the peer isn't told.
+fn known_tag(role: Role) -> NonZeroU32 {
+    match role {
+        Role::Caller => NonZeroU32::MIN,
+        Role::Callee => NonZeroU32::MIN.saturating_add(1),
+    }
 }
 
 fn random_tag() -> Result<NonZeroU32> {

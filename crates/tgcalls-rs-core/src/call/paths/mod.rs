@@ -15,6 +15,7 @@ use str0m::Candidate;
 use str0m::net::Protocol;
 
 use super::{Packet, Settings};
+use crate::key::Role;
 use crate::reflector::Name;
 use crate::{Error, Result, server};
 use allocations::{Allocations, Change};
@@ -56,21 +57,33 @@ pub(super) struct Found {
     pub(super) local: SocketAddr,
     /// What WebRTC is told.
     pub(super) candidate: Candidate,
-    /// What the peer is told.
-    pub(super) line: String,
+    /// Who has to know of it.
+    pub(super) told: Told,
+}
+
+/// How two sides get to know where they can reach each other.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Told {
+    /// The peer is told this.
+    Peer(String),
+    /// It knows, and is itself to be reached there.
+    Us(Candidate),
 }
 
 impl Paths {
-    pub(super) fn new(now: Instant, settings: &Settings) -> Self {
+    pub(super) fn new(now: Instant, settings: &Settings, role: Role) -> Self {
         // Who may not tell its address needn't know what it looks like.
         let mirrors = match settings.peer_to_peer {
             true => server::mirrors(&settings.servers),
             false => Vec::new(),
         };
+        let knows_names =
+            settings.parameters.known_relay_names && !settings.version.has_descriptions();
+        let relays = server::relays(&settings.servers);
         Self {
             peer_to_peer: settings.peer_to_peer,
             hosts: Vec::new(),
-            relays: Relays::new(now, server::relays(&settings.servers)),
+            relays: Relays::new(now, relays, knows_names.then_some(role)),
             mirrors: Mirrors::new(mirrors),
             allocations: Allocations::new(now, server::allocators(&settings.servers)),
             found: VecDeque::new(),
@@ -230,7 +243,7 @@ impl Found {
         Some(Self {
             local,
             candidate,
-            line: line.plain(address, Protocol::Udp),
+            told: Told::Peer(line.plain(address, Protocol::Udp)),
         })
     }
 }

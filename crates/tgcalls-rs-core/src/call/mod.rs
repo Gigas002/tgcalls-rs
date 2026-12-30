@@ -35,7 +35,7 @@ use crate::version::Version;
 use crate::{Error, Result};
 use connection::Connection;
 use negotiation::{CHANNEL_LABEL, Negotiation};
-use paths::Paths;
+use paths::{Paths, Told};
 use pulse::Pulse;
 use rate::Rate;
 use shield::Shield;
@@ -152,8 +152,8 @@ struct Address {
     local: SocketAddr,
     /// What WebRTC was told.
     candidate: Candidate,
-    /// What the peer is told.
-    line: String,
+    /// What the peer is told, if it doesn't know.
+    line: Option<String>,
 }
 
 impl Call {
@@ -189,7 +189,7 @@ impl Call {
             opened: false,
             cut_off: false,
             negotiation,
-            paths: Paths::new(now, settings),
+            paths: Paths::new(now, settings, key.role()),
             addresses: Vec::new(),
             announced: 0,
             announced_as: String::new(),
@@ -255,11 +255,19 @@ impl Call {
     /// Tells WebRTC and the peer of the addresses that were found.
     fn use_found(&mut self, now: Instant) {
         while let Some(found) = self.paths.poll_found() {
-            let known = self.rtc.add_local_candidate(found.candidate.clone());
+            let candidate = self.rtc.add_local_candidate(found.candidate.clone());
+            let candidate = candidate.cloned().unwrap_or(found.candidate);
+            let line = match found.told {
+                Told::Peer(line) => Some(line),
+                Told::Us(peer) => {
+                    self.rtc.add_remote_candidate(peer);
+                    None
+                }
+            };
             self.addresses.push(Address {
                 local: found.local,
-                candidate: known.cloned().unwrap_or(found.candidate),
-                line: found.line,
+                candidate,
+                line,
             });
             self.announce(now);
         }
@@ -582,7 +590,9 @@ impl Call {
                 self.announced = 0;
             }
             let unknown = self.addresses[self.announced..].iter();
-            let lines: Vec<&str> = unknown.map(|address| &address.line[..]).collect();
+            let lines: Vec<&str> = unknown
+                .filter_map(|address| address.line.as_deref())
+                .collect();
             self.negotiation.announce(&lines);
             self.announced = self.addresses.len();
         }

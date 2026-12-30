@@ -18,7 +18,15 @@ fn paths(peer_to_peer: bool) -> Paths {
         servers: vec![server],
         ..Settings::default()
     };
-    Paths::new(Instant::now(), &settings)
+    Paths::new(Instant::now(), &settings, Role::Caller)
+}
+
+/// What the peer is told of an address.
+fn line(found: &Found) -> &str {
+    match &found.told {
+        Told::Peer(line) => line,
+        Told::Us(peer) => panic!("{peer:?} is known"),
+    }
 }
 
 fn local() -> SocketAddr {
@@ -45,7 +53,10 @@ fn an_address_is_told_only_if_it_may_be() {
         let direct: Vec<_> = std::iter::from_fn(|| paths.poll_found()).collect();
         assert_eq!(direct.len(), usize::from(peer_to_peer));
         for found in direct {
-            assert!(found.line.ends_with(" 10.0.0.1 4000 typ host"), "{found:?}");
+            assert!(
+                line(&found).ends_with(" 10.0.0.1 4000 typ host"),
+                "{found:?}"
+            );
             assert_eq!(found.candidate.addr(), local());
         }
         let hello = paths.poll_packet(now).unwrap();
@@ -55,7 +66,8 @@ fn an_address_is_told_only_if_it_may_be() {
             "candidate:1 1 udp 50331391 reflector-1-",
             ".reflector 598 typ relay raddr 0.0.0.0 rport 0",
         );
-        assert!(relayed.line.starts_with(start) && relayed.line.ends_with(end));
+        let line = line(&relayed);
+        assert!(line.starts_with(start) && line.ends_with(end));
         assert_eq!((relayed.local, paths.poll_found()), (local(), None));
     }
 }
