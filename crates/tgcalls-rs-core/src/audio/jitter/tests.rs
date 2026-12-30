@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use opus_pure::{Application, OpusEncoder};
+use opus_rs::{Application, OpusEncoder};
 
 use super::*;
 use crate::audio::signals;
@@ -20,7 +20,7 @@ fn packets_of(sound: Sound, len: usize, count: usize) -> Vec<Vec<u8>> {
         .map(|n| {
             let frame: Vec<i16> = (n * len..(n + 1) * len).map(sound).collect();
             let mut packet = vec![0; 1275 * 6];
-            let size = encoder.encode_s16(&frame, len, &mut packet).unwrap();
+            let size = encoder.encode_i16(&frame, len, &mut packet).unwrap();
             packet.truncate(size);
             packet
         })

@@ -103,6 +103,44 @@ fn a_lost_packet_is_rebuilt_from_the_next_one() {
     assert!(rebuilt < concealed, "{rebuilt} against {concealed}");
 }
 
+/// Seconds of short sounds of different pitch, with pauses between them.
+fn babble(seconds: usize) -> Vec<i16> {
+    let mut state = 5_u32;
+    let mut random = |from: usize, to: usize| {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        from + (state >> 8) as usize % (to - from)
+    };
+    let mut samples = Vec::new();
+    while samples.len() < seconds * SAMPLE_RATE as usize {
+        let (len, pitch) = (random(6_000, 17_000), random(110, 220) as f64);
+        samples.extend((0..len).map(|n| {
+            let edge = n.min(len - n).min(480) as f64 / 480.0;
+            (f64::from(signals::buzz(n, pitch)) * edge) as i16
+        }));
+        samples.resize(samples.len() + random(2_400, 9_600), 0);
+    }
+    samples.truncate(seconds * SAMPLE_RATE as usize);
+    samples
+}
+
+#[test]
+fn nothing_gets_much_louder_when_the_codec_changes_its_mind() {
+    // It codes some of this as speech and some as music, each with a part of its own.
+    let babble = babble(12);
+    let loudest = |samples: &[i16]| samples.iter().map(|s| s.unsigned_abs()).max().unwrap();
+    for bitrate in [20_000, 24_000, 28_000, 32_000] {
+        let mut encoder = Encoder::new().unwrap();
+        encoder.set_bitrate(bitrate);
+        let mut decoder = Decoder::new().unwrap();
+        let heard: Vec<i16> = encode(&mut encoder, &babble)
+            .iter()
+            .flat_map(|packet| decoder.decode(packet).unwrap())
+            .collect();
+        let (said, heard) = (loudest(&babble), loudest(&heard));
+        assert!(heard < said / 4 * 7, "{heard} from {said} at {bitrate}");
+    }
+}
+
 #[test]
 fn only_whole_frames_are_encoded() {
     let mut encoder = Encoder::new().unwrap();
@@ -153,7 +191,7 @@ fn what_a_packet_carries_is_known() {
             .chunks(len)
             .map(|samples| {
                 let mut packet = vec![0; MAX_FRAME_BYTES * frames];
-                let size = encoder.encode_s16(samples, len, &mut packet).unwrap();
+                let size = encoder.encode_i16(samples, len, &mut packet).unwrap();
                 packet.truncate(size);
                 packet
             })

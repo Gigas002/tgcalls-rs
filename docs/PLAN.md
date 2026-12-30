@@ -197,7 +197,7 @@ runs before a push.
 - [x] 1.1, 1.2 key and packets (940997c): the same bytes as the original C++
 - [x] 1.3 messages, compression (abacdaa)
 - [x] 1.4 signaling channel (2134e45, d3b8cce): works with `dcsctp` in both roles
-- [x] 1.5 codec (90c0eed): as good as libopus, see DECISIONS.md
+- [x] 1.5 codec (90c0eed, another encoder since): as good as libopus, see DECISIONS.md
 - [x] 1.5b jitter buffer (fb2ffba, f4aa98b): the second commit for packets of 60 and
   120 ms, and for rebuilding on an even network
 - [x] 1.6 call (26ffce5, 927ad81): by hand with libwebrtc (Chrome 150 in Electron 43) in both

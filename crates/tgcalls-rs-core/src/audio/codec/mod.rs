@@ -1,7 +1,11 @@
 //! The voice codec of every Telegram call: Opus, with the error correction that lets a lost
-//! packet be rebuilt from the one after it.
+//! packet be rebuilt from the one after it. One library encodes and another decodes, as each is
+//! better at (docs/DECISIONS.md).
 
-use opus_pure::{Application, OpusDecoder, OpusEncoder, OpusMode, Repacketizer, packet as opus};
+use std::fmt;
+
+use opus_pure::{OpusDecoder, OpusMode, Repacketizer, packet as opus};
+use opus_rs::{Application, OpusEncoder};
 
 use super::{FRAME_LEN, MAX_PACKET_SAMPLES, SAMPLE_RATE};
 use crate::{Error, Result};
@@ -19,7 +23,6 @@ const MAX_FRAME_BYTES: usize = 1275;
 const COMPLEXITY: i32 = 9;
 
 /// Turns frames of samples into packets.
-#[derive(Debug)]
 pub struct Encoder {
     inner: OpusEncoder,
 }
@@ -64,10 +67,18 @@ impl Encoder {
         let mut packet = vec![0; MAX_FRAME_BYTES];
         let len = self
             .inner
-            .encode_s16(frame, FRAME_LEN, &mut packet)
+            .encode_i16(frame, FRAME_LEN, &mut packet)
             .map_err(audio_error)?;
         packet.truncate(len);
         Ok(packet)
+    }
+}
+
+impl fmt::Debug for Encoder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Encoder")
+            .field("bitrate", &self.inner.bitrate_bps)
+            .finish_non_exhaustive()
     }
 }
 
@@ -168,7 +179,7 @@ fn read_carried(packet: &[u8]) -> opus_pure::Result<usize> {
     Ok(if mono || side { len } else { 0 })
 }
 
-fn audio_error(e: opus_pure::Error) -> Error {
+fn audio_error(e: impl fmt::Display) -> Error {
     Error::Audio {
         reason: e.to_string(),
     }

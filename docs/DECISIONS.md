@@ -312,6 +312,8 @@ two versions of it are compiled.
 
 ## 2026-12-30 opus-pure for the voice codec
 
+For encoding replaced by [opus-rs](#2026-12-30-opus-rs-encodes-opus-pure-decodes).
+
 **Decision**: `opus-pure` 0.2. **Why**: measured on 11 s of recorded speech against libopus
 1.6.1: every packet decodes to the same final range as libopus (bit-exact decoding), and its
 encoder is as good (mean spectral distance to the original at 32 kb/s 2.67 dB, libopus
@@ -466,3 +468,26 @@ the same amount of code and twice the work; a change in `str0m`. **Cost**: 16 by
 packet are made room for and taken away again; without DTLS a call has no key of its own, so
 whoever learns the call's key later can read what was recorded. That is the server's choice,
 and the call's key is only made for one call.
+
+## 2026-12-30 opus-rs encodes, opus-pure decodes
+
+**Decision**: voice is encoded by `opus-rs` 0.1 and decoded by `opus-pure` 0.2. **Why**:
+`opus-pure` 0.2.7 doesn't restart its speech encoder when the codec goes from music back to
+speech, as every decoder does. What follows is a burst as loud as a sample can be, out of a
+voice of a fifth of that. The comparison this codec was chosen by was an average, and missed
+it. Measured on 8 minutes of voice, music, noise and pauses, with a bitrate from 8 to 32 kbit/s
+that changes twice a second, all decoded by libopus 1.6.1:
+
+| Encoder | Frames more than twice as loud as what was said | Worst | A second takes |
+| ------- | ----------------------------------------------- | ----- | -------------- |
+| libopus | 176 of 24404 | 4.2 times | 18.2 ms |
+| `opus-rs` | 173 | 4.1 times | 24.0 ms |
+| `opus-pure` | 452 | 30.8 times | 16.0 ms |
+| `opus-pure`, restarted by a patch | 341 | 10.6 times | 20.1 ms |
+
+`opus-pure` still decodes: without loss, what it makes of 4 minutes differs from libopus by a
+rounding, what `opus-rs` makes of them by up to 1006 of 32768. Neither panicked on 980 thousand broken
+packets. **Alternatives**: only ever telling `opus-pure` that it hears speech (226 frames, worst
+10.7 times); `opus-rs` for both. **Cost**: two libraries for one codec; `opus-rs` uses `unsafe`
+for its SIMD too, and has no required dependencies. When either gets a new minor version, both
+comparisons should be repeated.
