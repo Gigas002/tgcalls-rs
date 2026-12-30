@@ -132,6 +132,8 @@ enum Mail {
     Packet(Packet),
 }
 
+/// What a narrow link holds back; what is more gets lost.
+const QUEUE: Duration = Duration::from_millis(500);
 /// What IPv4 and UDP put before each datagram.
 const DATAGRAM_HEADERS: usize = 28;
 
@@ -150,6 +152,10 @@ pub(super) struct World {
     pub(super) cut: bool,
     /// How many bits each side has sent.
     pub(super) bits: [u32; 2],
+    /// How many bits per second each side can send, if there is a limit.
+    pub(super) bandwidth: Option<u32>,
+    /// When the link of each side has sent what it holds back.
+    free: [Instant; 2],
     /// Nothing gets through from one side straight to the other.
     pub(super) walled: bool,
     /// Only TCP gets through.
@@ -180,6 +186,8 @@ impl World {
             loss: 0,
             cut: false,
             bits: [0; 2],
+            bandwidth: None,
+            free: [now; 2],
             walled: false,
             no_datagrams: false,
             relays: settings.servers.iter().map(relay).collect(),
@@ -225,6 +233,21 @@ impl World {
         self.random ^= self.random >> 7;
         self.random ^= self.random << 17;
         self.cut || self.random % 100 < self.loss
+    }
+
+    /// How long a packet of a side waits for its link; `None` if it doesn't get in.
+    fn wait(&mut self, side: usize, packet: &Packet) -> Option<Duration> {
+        let bits = (packet.data.len() + DATAGRAM_HEADERS) as u32 * 8;
+        self.bits[side] += bits;
+        let Some(bandwidth) = self.bandwidth else {
+            return Some(Duration::ZERO);
+        };
+        let free = self.free[side].max(self.now) + SECOND * bits / bandwidth;
+        let wait = free - self.now;
+        (wait <= QUEUE).then(|| {
+            self.free[side] = free;
+            wait
+        })
     }
 
     /// Whom a packet of a side reaches, and how it looks there.
@@ -294,12 +317,11 @@ impl World {
                     self.send(self.signaling_delay, 1 - side, Mail::Signaling(data));
                 }
                 Output::Packet(packet) => {
-                    self.bits[side] += (packet.data.len() + DATAGRAM_HEADERS) as u32 * 8;
-                    if self.lost() {
+                    let Some(wait) = self.wait(side, &packet).filter(|_| !self.lost()) else {
                         continue;
-                    }
+                    };
                     for (to, packet) in self.route(side, packet) {
-                        self.send(self.delay, to, Mail::Packet(packet));
+                        self.send(wait + self.delay, to, Mail::Packet(packet));
                     }
                 }
             }
@@ -358,6 +380,17 @@ impl World {
                 self.sides[side].listen(now);
             }
         }
+    }
+
+    /// How long the last packet of a side waits for its link.
+    pub(super) fn waiting(&self, side: usize) -> Duration {
+        self.free[side].saturating_duration_since(self.now)
+    }
+
+    /// How many frames each side had to make up.
+    pub(super) fn concealed(&self) -> [u64; 2] {
+        let stats = |side: &Side| side.call.hearing_stats().concealed;
+        [stats(&self.sides[0]), stats(&self.sides[1])]
     }
 
     pub(super) fn levels(&self) -> [i16; 2] {

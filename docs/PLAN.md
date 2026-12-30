@@ -131,7 +131,7 @@ runs before a push.
 - [x] 2.5 TURN servers.
 - [x] 2.6 Connection state as the original reports it: 2 s before reconnecting, failure
       after 20 s, ICE restart by the caller at most every 5 s. (Done with 1.6.)
-- [ ] 2.7 The bitrate follows the network, as the original's bandwidth estimation does; test:
+- [x] 2.7 The bitrate follows the network, as the original's bandwidth estimation does; test:
       a simulated bottleneck.
 - [ ] 2.8 `audio-processing`; test: an echo is removed.
 - [ ] 2.9 A checklist for a first call with an official app, for the user.

@@ -56,6 +56,23 @@ fn a_call_takes_little_more_than_its_sound() {
 }
 
 #[test]
+fn a_call_fits_into_a_narrow_link() {
+    let mut world = World::with_hosts();
+    world.run(SECOND * 5);
+    world.bandwidth = Some(44_000);
+    world.run(SECOND * 15);
+    let concealed = world.concealed();
+    world.run(SECOND * 15);
+    assert!(world.both_hear(), "{:?}", world.levels());
+    for (side, before) in concealed.into_iter().enumerate() {
+        assert!(world.waiting(side) < Duration::from_millis(100));
+        let gaps = world.concealed()[side] - before;
+        assert!(gaps < 15, "{gaps}");
+    }
+    assert_eq!(world.states(), [[State::Connected], [State::Connected]]);
+}
+
+#[test]
 fn addresses_found_late_are_announced() {
     let mut world = World::new(&direct());
     world.run(SECOND * 2);

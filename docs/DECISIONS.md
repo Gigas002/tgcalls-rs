@@ -394,3 +394,14 @@ a connection: the packets of the call keep the way open then. The original asks 
 A TURN server is a STUN server too, as in WebRTC. The first check to each address of the
 peer waits until the server lets it through, which saves the 100 ms after which WebRTC
 would repeat it. Only the server's IPv4 address is asked for, as in WebRTC.
+
+## 2026-12-30 The bitrate of a voice call follows its queue
+
+**Decision**: the microphone gets 8 to 32 kbit/s, less when the way to the peer and back
+takes more than 150 ms longer than at best (what the peer's sound waited is left out: that
+is not our way) or more than 10% get lost, and slowly more when it doesn't. **Why**: the
+original sends the same whatever happens. In the simulation, a link of 48 kbit/s then holds
+back half a second of sound all the time and a tenth of it is lost; now 44 kbit/s are enough
+for a call without gaps, and 36 kbit/s for one with few. **Alternatives**: `str0m`'s
+estimate, as WebRTC makes it: it doesn't go below 40 kbit/s, and takes a quarter of what a
+voice call sends for itself. Video will use it.

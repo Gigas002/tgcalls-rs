@@ -6,6 +6,7 @@
 
 mod connection;
 mod paths;
+mod rate;
 mod sdp;
 mod voice;
 
@@ -31,6 +32,7 @@ use crate::signaling::{MediaState, Message, SignalingLink};
 use crate::{Error, Result};
 use connection::Connection;
 use paths::Paths;
+use rate::Rate;
 use voice::{Hearing, Speaking};
 
 pub use connection::State;
@@ -145,6 +147,7 @@ pub struct Call {
     audio: Vec<Mid>,
     sequence: SeqNo,
     speaking: Speaking,
+    rate: Rate,
     hearing: Hearing,
     channel: Option<ChannelId>,
     media: MediaState,
@@ -219,6 +222,7 @@ impl Call {
             audio: Vec::new(),
             sequence: SeqNo::default(),
             speaking: Speaking::new()?,
+            rate: Rate::new(),
             hearing: Hearing::default(),
             channel: None,
             media: MediaState::default(),
@@ -516,6 +520,7 @@ impl Call {
             str0m::Event::RtpPacket(packet) => {
                 let time = i64::try_from(packet.time.numer()).unwrap_or(i64::MAX);
                 let id = *packet.header.ssrc;
+                self.rate.heard(now, id, time);
                 let heard = self.hearing.insert(now, id, time, packet.payload.to_vec());
                 if let Err(e) = heard {
                     tracing::warn!("a stream can't be heard: {e}");
@@ -533,8 +538,9 @@ impl Call {
                 }
             }
             str0m::Event::MediaEgressStats(stats) => {
-                if let Some(loss) = stats.loss {
+                if let (Some(loss), Some(trip)) = (stats.loss, stats.rtt) {
                     self.speaking.set_loss(loss);
+                    self.speaking.set_bitrate(self.rate.update(now, trip, loss));
                 }
             }
             _ => {}

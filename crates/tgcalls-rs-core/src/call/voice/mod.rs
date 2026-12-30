@@ -59,6 +59,11 @@ impl Speaking {
         Ok(Spoken { time, packet })
     }
 
+    /// Uses this many bits per second from now on.
+    pub(super) fn set_bitrate(&mut self, bitrate: u32) {
+        self.encoder.set_bitrate(bitrate);
+    }
+
     /// Takes in how much of what was sent got lost, from 0 to 1.
     pub(super) fn set_loss(&mut self, loss: f32) {
         self.encoder
