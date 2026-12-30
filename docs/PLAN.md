@@ -39,11 +39,14 @@ Chosen (details in [DECISIONS.md](DECISIONS.md)):
 
 ```text
 SUPPORTED_VERSIONS                   what to put in phoneCallProtocol.library_versions
-Call::start(CallConfig, Ports)       a private call: key, version, servers, peer-to-peer
+Call::start(&CallKey, Ports)         a private call and the events it sends; servers and the
+                                     choice of a version come with steps 2.2 and 3.1
   .receive_signaling(bytes)          an updatePhoneCallSignalingData
   .set_muted(bool)                   the microphone
   .stop()                            ends the call, returns its statistics
-Ports                                signaling out, microphone, speaker, events
+  .set_low_battery(bool)             what the peer is told about this device
+Ports                                microphone, speaker, this device's addresses
+CallEvent                            signaling out, connection state, what the peer sends
 ```
 
 **Commands**
@@ -51,12 +54,13 @@ Ports                                signaling out, microphone, speaker, events
 ```text
 tgcalls-rs versions                  the protocol versions, newest first
 tgcalls-rs call [OPTIONS]            a call between two local peers; prints a report
-    --version <V>                    protocol version (11.0.0)
+    --protocol <V>                   protocol version (11.0.0; with step 3.1)
     --seconds <N>                    how long to talk (5)
     --loss <PERCENT>                 media packets lost (0)
     --delay <MS>                     one-way delay of media packets (0)
     --signaling-loss <PERCENT>       signaling packets lost (0)
-    --relay                          only through a local reflector
+    --seed <N>                       which packets get lost: the same for the same number (1)
+    --relay                          only through a local reflector (with step 2.2)
 ```
 
 **Output**: the report on stdout, one `key: value` line each. **Exit codes**: 0 success, 1
@@ -103,19 +107,19 @@ runs before a push.
 
 ### 1. Walking skeleton: two local peers talk over 11.0.0
 
-- [ ] 1.1 `key/`: the key type; test: redacted in `Debug`, wrong lengths refused.
-- [ ] 1.2 `packet/`: encryption and replay window; test: vectors made by the original C++.
-- [ ] 1.3 `signaling/message/`, `signaling/compression/`: JSON and gzip; test: the original's
+- [x] 1.1 `key/`: the key type; test: redacted in `Debug`, wrong lengths refused.
+- [x] 1.2 `packet/`: encryption and replay window; test: vectors made by the original C++.
+- [x] 1.3 `signaling/message/`, `signaling/compression/`: JSON and gzip; test: the original's
       wording, bombs refused.
-- [ ] 1.4 `signaling/channel/`: SCTP over signaling updates; test: loss, reordering, and
+- [x] 1.4 `signaling/channel/`: SCTP over signaling updates; test: loss, reordering, and
       `dcsctp` as the other side in both roles.
-- [ ] 1.5 `audio/codec/`: Opus; test: a tone survives, loss is concealed; measured.
-- [ ] 1.5b `audio/jitter/`: adaptive delay, concealment, error correction; test: simulated
+- [x] 1.5 `audio/codec/`: Opus; test: a tone survives, loss is concealed; measured.
+- [x] 1.5b `audio/jitter/`: adaptive delay, concealment, error correction; test: simulated
       jitter, loss, stalls and restarts.
-- [ ] 1.6 `call/`: negotiation and media over `str0m`; test: two calls joined in memory;
+- [x] 1.6 `call/`: negotiation and media over `str0m`; test: two calls joined in memory;
       checked by hand against libwebrtc (Electron).
-- [ ] 1.7 `driver/`: sockets, timers and ports; test: a call over loopback.
-- [ ] 1.8 `lab/` and `tgcalls-rs call`, `versions`; the placeholders go; test: the binary.
+- [x] 1.7 `driver/`: sockets, timers and ports; test: a call over loopback.
+- [x] 1.8 `lab/` and `tgcalls-rs call`, `versions`; the placeholders go; test: the binary.
 
 ### 2. Private voice calls, complete
 
@@ -124,8 +128,10 @@ runs before a push.
 - [ ] 2.3 Reflectors over TCP.
 - [ ] 2.4 STUN servers: server-reflexive candidates.
 - [ ] 2.5 TURN servers.
-- [ ] 2.6 Connection state as the original reports it: 2 s before reconnecting, failure
-      after 20 s, ICE restart by the caller at most every 5 s.
+- [x] 2.6 Connection state as the original reports it: 2 s before reconnecting, failure
+      after 20 s, ICE restart by the caller at most every 5 s. (Done with 1.6.)
+- [ ] 2.7 The bitrate follows the network, as the original's bandwidth estimation does; test:
+      a simulated bottleneck.
 - [ ] 2.8 `audio-processing`; test: an echo is removed.
 - [ ] 2.9 A checklist for a first call with an official app, for the user.
 
@@ -179,3 +185,14 @@ runs before a push.
 
 ## Progress
 
+- [x] 1.1, 1.2 key and packets (940997c): the same bytes as the original C++
+- [x] 1.3 messages, compression (abacdaa)
+- [x] 1.4 signaling channel (2134e45, d3b8cce): works with `dcsctp` in both roles
+- [x] 1.5 codec (90c0eed): as good as libopus, see DECISIONS.md
+- [x] 1.5b jitter buffer (fb2ffba, f4aa98b): the second commit for packets of 60 and
+  120 ms, and for rebuilding on an even network
+- [x] 1.6 call (26ffce5, 927ad81): by hand with libwebrtc (Chrome 150 in Electron 43) in both
+  roles, with 10% loss, muting, and ICE restarts by either side
+- [x] 1.7 driver (9bc8e51)
+- [x] 1.8 lab and command line (3263e57, 865aaf9, f67e8d7, d7612e8): by hand, 46 ms from mouth
+  to ear on a perfect network, connected throughout with 30% loss and 100 ms
