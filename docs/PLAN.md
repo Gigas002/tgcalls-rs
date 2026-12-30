@@ -39,13 +39,14 @@ Chosen (details in [DECISIONS.md](DECISIONS.md)):
 
 ```text
 SUPPORTED_VERSIONS                   what to put in phoneCallProtocol.library_versions
-Call::start(&CallKey, &Settings,     a private call and the events it sends; the choice of a
-            Ports)                   version comes with step 3.1
+Call::start(&CallKey, &Settings,     a private call and the events it sends
+            Ports)
   .receive_signaling(bytes)          an updatePhoneCallSignalingData
   .set_muted(bool)                   the microphone
   .stop()                            ends the call, returns its statistics
   .set_low_battery(bool)             what the peer is told about this device
-Settings                             whether addresses may be told, Telegram's servers
+Settings                             the version, whether addresses may be told, Telegram's
+                                     servers
 Ports                                microphone, speaker, this device's addresses
 CallEvent                            signaling out, connection state, what the peer sends
 ```
@@ -55,7 +56,7 @@ CallEvent                            signaling out, connection state, what the p
 ```text
 tgcalls-rs versions                  the protocol versions, newest first
 tgcalls-rs call [OPTIONS]            a call between two local peers; prints a report
-    --protocol <V>                   protocol version (11.0.0; with step 3.1)
+    --protocol <V>                   protocol version (11.0.0)
     --seconds <N>                    how long to talk (5)
     --loss <PERCENT>                 media packets lost (0)
     --delay <MS>                     one-way delay of media packets (0)
@@ -138,7 +139,7 @@ runs before a push.
 
 ### 3. The other versions
 
-- [ ] 3.1 10.0.0: signaling without SCTP, with its own acknowledgements.
+- [x] 3.1 10.0.0: signaling without SCTP, with its own acknowledgements.
 - [ ] 3.2 7.0.0, 8.0.0, 9.0.0, 12.0.0 and 13.0.0: channels negotiated without SDP.
 
 ### 4. Devices
@@ -203,3 +204,5 @@ runs before a push.
 - [x] 2.7 bitrate (61b5dba, 1faa517): a call fits into 44 kbit/s, from 63 before
 - [x] 2.8 cleaning (17893cd): 25 dB of an echo removed
 - [x] Milestone 2 with libwebrtc again: both roles, 10% loss, an ICE restart
+- [x] 3.1 10.0.0 (95b9baf): by hand, 60 messages each way with the original's framing code
+      at 0, 30 and 60% loss, in both roles

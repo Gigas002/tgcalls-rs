@@ -45,7 +45,7 @@ impl Speaker for Ear {
 fn direct() -> Settings {
     Settings {
         peer_to_peer: true,
-        servers: Vec::new(),
+        ..Settings::default()
     }
 }
 

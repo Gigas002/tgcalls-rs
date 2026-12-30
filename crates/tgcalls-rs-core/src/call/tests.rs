@@ -2,6 +2,7 @@ use super::world::*;
 use super::*;
 use crate::audio::codec::DEFAULT_BITRATE;
 use crate::server::ServerKind;
+use crate::version::SUPPORTED_VERSIONS;
 
 #[test]
 fn two_peers_hear_each_other() {
@@ -14,6 +15,40 @@ fn two_peers_hear_each_other() {
         let stats = side.call.hearing_stats();
         assert!(stats.played > 150, "{stats:?}");
         assert_eq!((stats.recovered, stats.late), (0, 0), "{stats:?}");
+    }
+}
+
+/// Straight to the peer, with this version of the protocol.
+fn speaking(version: Version) -> Settings {
+    Settings {
+        version,
+        ..direct()
+    }
+}
+
+#[test]
+fn every_version_connects_soon() {
+    for version in SUPPORTED_VERSIONS {
+        let mut world = World::with(&speaking(version));
+        let start = world.now;
+        world.run(SECOND * 5);
+        assert!(world.both_hear(), "{version}: {:?}", world.levels());
+        assert_eq!(world.states(), [[State::Connected], [State::Connected]]);
+        for side in &world.sides {
+            let took = side.heard.unwrap() - start;
+            assert!(took < SECOND, "{version}: {took:?}");
+            assert_eq!(side.peer_media(), Some(MediaState::default()));
+        }
+    }
+}
+
+#[test]
+fn every_version_connects_when_signaling_gets_lost() {
+    for version in SUPPORTED_VERSIONS {
+        let mut world = World::with(&speaking(version));
+        world.signaling_loss = 40;
+        world.run(SECOND * 15);
+        assert!(world.both_hear(), "{version}: {:?}", world.levels());
     }
 }
 
@@ -221,10 +256,11 @@ struct Script {
 impl Script {
     fn new(role: Role) -> Self {
         let now = Instant::now();
+        let settings = direct();
         Self {
             now,
-            call: Call::new(&key(role), &direct(), now).unwrap(),
-            link: SignalingLink::new(&key(role.peer()), now).unwrap(),
+            call: Call::new(&key(role), &settings, now).unwrap(),
+            link: SignalingLink::new(&key(role.peer()), settings.version, now).unwrap(),
         }
     }
 
@@ -238,7 +274,7 @@ impl Script {
         let mut quiet = false;
         while !quiet {
             quiet = true;
-            while let Some(data) = self.link.poll_packet() {
+            while let Some(data) = self.link.poll_packet(self.now) {
                 self.call.receive_signaling(self.now, &data);
                 quiet = false;
             }

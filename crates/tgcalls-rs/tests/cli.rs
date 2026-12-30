@@ -19,7 +19,7 @@ fn versions_are_listed_on_stdout() {
     let o = run(home.path(), &["versions"]);
     assert_eq!(
         (o.status.code(), &o.stdout[..]),
-        (Some(0), &b"11.0.0\n"[..])
+        (Some(0), &b"11.0.0\n10.0.0\n"[..])
     );
     assert!(o.stderr.is_empty());
 }

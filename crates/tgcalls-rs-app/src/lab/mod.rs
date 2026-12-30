@@ -12,6 +12,7 @@ use tgcalls_rs_core::audio::{FRAME_LEN, SAMPLE_RATE};
 use tgcalls_rs_core::call::{Settings, State};
 use tgcalls_rs_core::key::{CallKey, KEY_LEN, Role};
 use tgcalls_rs_core::reflector::Transport;
+use tgcalls_rs_core::version::Version;
 use tokio::sync::mpsc;
 
 use crate::call::{Call, CallEvent, Microphone, Ports, Speaker, Statistics};
@@ -35,6 +36,8 @@ const MAX_DELAY: Duration = Duration::from_millis(450);
 /// The call to try.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Trial {
+    /// The version of the protocol.
+    pub version: Version,
     /// How long to talk once both sides are connected.
     pub talk: Duration,
     /// What happens to the datagrams of both sides.
@@ -85,6 +88,7 @@ pub async fn try_call(trial: Trial) -> Result<Report> {
         None => None,
     };
     let settings = Settings {
+        version: trial.version,
         peer_to_peer: relay.is_none(),
         servers: relay.iter().map(|relay| relay.server().clone()).collect(),
     };

@@ -101,7 +101,7 @@ pub(super) fn key(role: Role) -> CallKey {
 pub(super) fn direct() -> Settings {
     Settings {
         peer_to_peer: true,
-        servers: Vec::new(),
+        ..Settings::default()
     }
 }
 
@@ -118,8 +118,8 @@ pub(super) fn relayed(count: u8) -> Settings {
         },
     };
     Settings {
-        peer_to_peer: false,
         servers: (1..=count).map(server).collect(),
+        ..Settings::default()
     }
 }
 
@@ -147,8 +147,9 @@ pub(super) struct World {
     next_frame: Instant,
     pub(super) delay: Duration,
     signaling_delay: Duration,
-    /// How many packets in a hundred get lost.
+    /// How many packets in a hundred get lost, and how many signaling packets.
     pub(super) loss: u64,
+    pub(super) signaling_loss: u64,
     pub(super) cut: bool,
     /// How many bits each side has sent.
     pub(super) bits: [u32; 2],
@@ -184,6 +185,7 @@ impl World {
             delay: Duration::from_millis(30),
             signaling_delay: Duration::from_millis(100),
             loss: 0,
+            signaling_loss: 0,
             cut: false,
             bits: [0; 2],
             bandwidth: None,
@@ -228,11 +230,16 @@ impl World {
         self.add_host(side);
     }
 
-    fn lost(&mut self) -> bool {
+    /// Whether something is among this many in a hundred.
+    fn chance(&mut self, percent: u64) -> bool {
         self.random ^= self.random << 13;
         self.random ^= self.random >> 7;
         self.random ^= self.random << 17;
-        self.cut || self.random % 100 < self.loss
+        self.random % 100 < percent
+    }
+
+    fn lost(&mut self) -> bool {
+        self.chance(self.loss) || self.cut
     }
 
     /// How long a packet of a side waits for its link; `None` if it doesn't get in.
@@ -314,7 +321,9 @@ impl World {
                 }
                 Output::Event(event) => self.sides[side].events.push(event),
                 Output::Signaling(data) => {
-                    self.send(self.signaling_delay, 1 - side, Mail::Signaling(data));
+                    if !self.chance(self.signaling_loss) {
+                        self.send(self.signaling_delay, 1 - side, Mail::Signaling(data));
+                    }
                 }
                 Output::Packet(packet) => {
                     let Some(wait) = self.wait(side, &packet).filter(|_| !self.lost()) else {
@@ -424,5 +433,6 @@ pub(super) fn helped(turn: bool) -> Settings {
     Settings {
         peer_to_peer: true,
         servers: vec![Helper::describe(!turn, credentials)],
+        ..Settings::default()
     }
 }

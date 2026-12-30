@@ -1,12 +1,13 @@
-//! Signaling messages over Telegram's updates: compressed, encrypted with the call's key and
-//! sent over the reliable channel.
+//! Signaling messages over Telegram's updates, encrypted with the call's key: how they travel
+//! depends on the protocol version.
 
 use std::time::Instant;
 
-use super::{Message, SctpChannel, compression};
+use super::{AckedChannel, Message, SctpChannel, compression};
 use crate::Result;
 use crate::key::CallKey;
 use crate::packet::{Channel, PacketCipher};
+use crate::version::Version;
 
 #[cfg(test)]
 mod tests;
@@ -16,8 +17,16 @@ mod tests;
 /// `phone.sendSignalingData`.
 #[derive(Debug)]
 pub struct SignalingLink {
-    cipher: PacketCipher,
-    channel: SctpChannel,
+    carrier: Carrier,
+}
+
+/// What makes up for updates that get lost.
+#[derive(Debug)]
+enum Carrier {
+    /// Acknowledgements; the packets are encrypted.
+    Acked(AckedChannel),
+    /// SCTP; the messages are compressed and encrypted.
+    Sctp(PacketCipher, Box<SctpChannel>),
 }
 
 impl SignalingLink {
@@ -26,60 +35,91 @@ impl SignalingLink {
     /// # Errors
     ///
     /// [`Error::Channel`](crate::Error::Channel) if the channel can't be opened.
-    pub fn new(key: &CallKey, now: Instant) -> Result<Self> {
-        Ok(Self {
-            cipher: PacketCipher::new(key, Channel::Signaling),
-            channel: SctpChannel::new(key.role(), now)?,
-        })
+    pub fn new(key: &CallKey, version: Version, now: Instant) -> Result<Self> {
+        let carrier = match version {
+            Version::V10 => Carrier::Acked(AckedChannel::new(key)),
+            Version::V11 => Carrier::Sctp(
+                PacketCipher::new(key, Channel::Signaling),
+                Box::new(SctpChannel::new(key.role(), now)?),
+            ),
+        };
+        Ok(Self { carrier })
     }
 
     /// Sends a message.
     ///
     /// # Errors
     ///
-    /// [`Error::MessageSize`](crate::Error::MessageSize) or [`Error::PacketSize`](crate::Error::PacketSize) if it is too long for the peer,
-    /// [`Error::PacketsExhausted`](crate::Error::PacketsExhausted) if the key was used up.
+    /// [`Error::MessageSize`](crate::Error::MessageSize) or
+    /// [`Error::PacketSize`](crate::Error::PacketSize) if it is too long for the peer,
+    /// [`Error::PacketsExhausted`](crate::Error::PacketsExhausted) if the key was used up,
+    /// [`Error::Channel`](crate::Error::Channel) if the peer acknowledges nothing.
     pub fn send(&mut self, now: Instant, message: &Message) -> Result<()> {
-        let packed = compression::compress(&message.to_json()?)?;
-        let sealed = self.cipher.seal(&packed)?;
-        self.channel.send(now, sealed)
+        let json = message.to_json()?;
+        match &mut self.carrier {
+            Carrier::Acked(channel) => channel.send(&json),
+            Carrier::Sctp(cipher, channel) => {
+                let sealed = cipher.seal(&compression::compress(&json)?)?;
+                channel.send(now, sealed)
+            }
+        }
     }
 
     /// Takes the content of an `updatePhoneCallSignalingData`.
     pub fn receive(&mut self, now: Instant, packet: &[u8]) {
-        self.channel.receive(now, packet);
+        match &mut self.carrier {
+            Carrier::Acked(channel) => {
+                if let Err(e) = channel.receive(packet) {
+                    tracing::warn!("a signaling packet is ignored: {e}");
+                }
+            }
+            Carrier::Sctp(_, channel) => channel.receive(now, packet),
+        }
     }
 
     /// The next message from the peer. What can't be decrypted or read is left out: anyone on
     /// the way could have put it there.
     pub fn poll_message(&mut self) -> Option<Message> {
-        while let Some(sealed) = self.channel.poll_message() {
-            match self.open(&sealed) {
+        loop {
+            let json = match &mut self.carrier {
+                Carrier::Acked(channel) => Ok(channel.poll_message()?),
+                Carrier::Sctp(cipher, channel) => {
+                    let sealed = channel.poll_message()?;
+                    cipher.open(&sealed)
+                }
+            };
+            let message =
+                json.and_then(|json| Message::from_json(&compression::decompress(&json)?));
+            match message {
                 Ok(message) => return Some(message),
                 Err(e) => tracing::warn!("a signaling message is ignored: {e}"),
             }
         }
-        None
-    }
-
-    fn open(&mut self, sealed: &[u8]) -> Result<Message> {
-        let packed = self.cipher.open(sealed)?;
-        Message::from_json(&compression::decompress(&packed)?)
     }
 
     /// The next packet for the peer.
-    pub fn poll_packet(&mut self) -> Option<Vec<u8>> {
-        self.channel.poll_packet()
+    pub fn poll_packet(&mut self, now: Instant) -> Option<Vec<u8>> {
+        match &mut self.carrier {
+            Carrier::Acked(channel) => channel.poll_packet(now),
+            Carrier::Sctp(_, channel) => channel.poll_packet(),
+        }
     }
 
     /// When to call [`handle_timeout`](Self::handle_timeout), if nothing else happens.
     #[must_use]
     pub fn poll_timeout(&self) -> Option<Instant> {
-        self.channel.poll_timeout()
+        match &self.carrier {
+            Carrier::Acked(channel) => channel.poll_timeout(),
+            Carrier::Sctp(_, channel) => channel.poll_timeout(),
+        }
     }
 
     /// The time passed what [`poll_timeout`](Self::poll_timeout) returned.
     pub fn handle_timeout(&mut self, now: Instant) {
-        self.channel.handle_timeout(now);
+        match &mut self.carrier {
+            // It looks at the time when it is asked for packets.
+            Carrier::Acked(_) => {}
+            Carrier::Sctp(_, channel) => channel.handle_timeout(now),
+        }
     }
 }

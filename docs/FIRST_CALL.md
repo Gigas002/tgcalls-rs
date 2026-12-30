@@ -10,6 +10,7 @@ apps agree can only be seen in a call. This is how to make one, and what to look
 | ------------- | ----------------- |
 | `phoneCallProtocol` | `udp_p2p`, `udp_reflector`, `min_layer` 65, `max_layer` 92, `library_versions` = `SUPPORTED_VERSIONS` |
 | the key both sides computed, 256 bytes | `CallKey::new(&key, role)`: the one who called is `Role::Caller` |
+| `phoneCall.protocol.library_versions`, the first | `Settings::version`, by `parse` |
 | `phoneCall.p2p_allowed` | `Settings::peer_to_peer` |
 | every `phoneCall.connections`, also those of no use | `Settings::servers`: both sides count them by their `id` |
 | `phoneConnection` | `ServerKind::Reflector`, with its `peer_tag` and `tcp` |

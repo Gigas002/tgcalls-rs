@@ -16,6 +16,7 @@ fn paths(peer_to_peer: bool) -> Paths {
     let settings = Settings {
         peer_to_peer,
         servers: vec![server],
+        ..Settings::default()
     };
     Paths::new(Instant::now(), &settings)
 }

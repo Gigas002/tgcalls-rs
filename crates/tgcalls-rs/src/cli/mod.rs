@@ -3,9 +3,9 @@
 use std::time::Duration;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use tgcalls_rs_app::Transport;
 use tgcalls_rs_app::lab::Trial;
 use tgcalls_rs_app::network::Conditions;
+use tgcalls_rs_app::{Transport, Version};
 
 #[cfg(test)]
 mod tests;
@@ -34,6 +34,9 @@ pub enum Command {
 /// The call to make.
 #[derive(Debug, Clone, Args)]
 pub struct CallArgs {
+    /// The protocol version, one of those that `versions` lists
+    #[arg(long, value_name = "V", default_value_t)]
+    pub protocol: Version,
     /// How long to talk
     #[arg(long, value_name = "N", default_value_t = 5, value_parser = clap::value_parser!(u32).range(1..=3600))]
     pub seconds: u32,
@@ -66,6 +69,7 @@ pub enum Relay {
 impl From<&CallArgs> for Trial {
     fn from(args: &CallArgs) -> Self {
         Self {
+            version: args.protocol,
             talk: Duration::from_secs(args.seconds.into()),
             conditions: Conditions {
                 loss: args.loss / 100.0,

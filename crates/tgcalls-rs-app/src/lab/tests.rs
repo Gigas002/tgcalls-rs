@@ -1,7 +1,10 @@
+use tgcalls_rs_core::version::SUPPORTED_VERSIONS;
+
 use super::*;
 
 fn trial(loss: f64, delay: u64) -> Trial {
     Trial {
+        version: Version::default(),
         talk: Duration::from_secs(1),
         conditions: Conditions {
             loss,
@@ -46,6 +49,20 @@ async fn a_relay_carries_everything() {
         for side in [report.caller, report.callee] {
             assert!(side.syllables > 0, "{side:?}");
             assert!(relayed > side.statistics.packets.0, "{relayed}");
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn every_version_carries_a_call() {
+    for version in SUPPORTED_VERSIONS {
+        let trial = Trial {
+            version,
+            ..trial(0.0, 5)
+        };
+        let report = try_call(trial).await.unwrap();
+        for side in [report.caller, report.callee] {
+            assert!(side.syllables > 0, "{version}: {side:?}");
         }
     }
 }

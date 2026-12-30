@@ -1,4 +1,5 @@
 use clap::CommandFactory;
+use tgcalls_rs_app::SUPPORTED_VERSIONS;
 
 use super::*;
 
@@ -39,6 +40,15 @@ fn a_relay_is_reached_by_udp_unless_told_otherwise() {
 }
 
 #[test]
+fn a_call_is_in_the_version_asked_for() {
+    let version = |args: &[&str]| Trial::from(&call(args).unwrap()).version;
+    assert_eq!(version(&[]), Version::V11);
+    for wanted in SUPPORTED_VERSIONS {
+        assert_eq!(version(&["--protocol", wanted.as_str()]), wanted);
+    }
+}
+
+#[test]
 fn flags_make_the_network_worse() {
     let args = ["--loss", "12.5", "--delay", "80", "--signaling-loss", "50%"];
     let trial = Trial::from(&call(&args).unwrap());
@@ -56,6 +66,7 @@ fn nonsense_is_refused() {
         ["--delay", "401"],
         ["--seconds", "0"],
         ["--relay", "smoke"],
+        ["--protocol", "2.7.7"],
     ] {
         let refused = call(&args).unwrap_err();
         assert_eq!(refused.exit_code(), 2, "{args:?}");

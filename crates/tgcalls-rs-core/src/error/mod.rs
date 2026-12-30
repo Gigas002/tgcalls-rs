@@ -53,8 +53,8 @@ pub enum Error {
         /// The codec's complaint.
         reason: String,
     },
-    /// The signaling channel can't be opened.
-    #[error("cannot open the signaling channel: {reason}")]
+    /// The signaling channel can't be opened or used.
+    #[error("the signaling channel failed: {reason}")]
     Channel {
         /// What went wrong.
         reason: String,
@@ -65,6 +65,9 @@ pub enum Error {
         /// The address.
         address: std::net::SocketAddr,
     },
+    /// A protocol version isn't one of [`SUPPORTED_VERSIONS`](crate::version::SUPPORTED_VERSIONS).
+    #[error("this protocol version isn't supported")]
+    Version,
     /// The system gives no random numbers.
     #[error("the system gives no random numbers")]
     Randomness,

@@ -1,5 +1,5 @@
-//! A private call, from the first signaling packet to the last sample: protocol version
-//! 11.0.0, which is WebRTC with its descriptions sent through Telegram.
+//! A private call, from the first signaling packet to the last sample: WebRTC with its
+//! descriptions sent through Telegram.
 //!
 //! [`Call`] does no IO. Give it what happens (packets, signaling, sound, the time) and after
 //! each, call [`Call::poll`] until it returns [`Output::Timeout`].
@@ -29,6 +29,7 @@ use crate::key::{CallKey, Role};
 use crate::reflector::Transport;
 use crate::server::Server;
 use crate::signaling::{MediaState, Message, SignalingLink};
+use crate::version::Version;
 use crate::{Error, Result};
 use connection::Connection;
 use paths::Paths;
@@ -41,10 +42,6 @@ pub use connection::State;
 mod tests;
 #[cfg(test)]
 mod world;
-
-/// The versions of the protocol a call can use, newest first: what a client may put into
-/// `phoneCallProtocol.library_versions`.
-pub const SUPPORTED_VERSIONS: [&str; 1] = ["11.0.0"];
 
 /// The name of the data channel peers tell each other their state on, and of their streams.
 const CHANNEL_LABEL: &str = "data";
@@ -65,9 +62,11 @@ const MAX_HELD_HANDSHAKE: usize = 16;
 /// The largest datagram peers send: what fits into an Ethernet frame.
 const MAX_DATAGRAM: usize = 1500;
 
-/// How a call may reach the peer.
+/// What Telegram says about a call, apart from its key.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Settings {
+    /// The version of the protocol: `phoneCall.protocol`.
+    pub version: Version,
     /// Both sides may tell each other their addresses: `phoneCall.p2p_allowed`. If not, all
     /// goes through a server.
     pub peer_to_peer: bool,
@@ -202,7 +201,7 @@ impl Call {
             .build(now);
         let mut call = Self {
             role: key.role(),
-            link: SignalingLink::new(key, now)?,
+            link: SignalingLink::new(key, settings.version, now)?,
             rtc,
             connection: Connection::new(now),
             path: None,
@@ -432,7 +431,7 @@ impl Call {
             if let Some(event) = self.events.pop_front() {
                 return Output::Event(event);
             }
-            if let Some(data) = self.link.poll_packet() {
+            if let Some(data) = self.link.poll_packet(now) {
                 return Output::Signaling(data);
             }
             if let Some(packet) = self.paths.poll_packet(now) {
