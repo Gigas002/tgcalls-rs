@@ -4,7 +4,8 @@
 //! The buffer learns how unevenly packets arrive ([`delay`]) and keeps about that much sound
 //! waiting. Too much of it is played slightly faster, too little slightly slower, without
 //! changing the pitch ([`stretch`]). A missing packet is rebuilt from the next one if that is
-//! here, and made up otherwise.
+//! here, and made up otherwise; while packets keep getting lost, one more is kept waiting so
+//! that it is here.
 
 mod delay;
 mod stretch;
@@ -12,7 +13,8 @@ mod stretch;
 use std::collections::{BTreeMap, VecDeque};
 use std::time::Instant;
 
-use super::{Decoder, FRAME_LEN, MAX_PACKET_SAMPLES, SAMPLE_RATE};
+use super::codec::{self, Decoder};
+use super::{FRAME_LEN, MAX_PACKET_SAMPLES, SAMPLE_RATE};
 use crate::Result;
 use delay::DelayEstimator;
 
@@ -30,6 +32,11 @@ const FADE: std::ops::Range<usize> = 5..15;
 /// Above this many times the wanted level, sound is squeezed every time, not only where that
 /// can't be heard.
 const FAR_TOO_MUCH: usize = 4;
+/// Of how many packets the share that is lost is measured.
+const LOSS_WINDOW: f64 = 256.0;
+/// At which share of lost packets one more starts to be kept waiting, and at which it stops.
+const LOSS_ON: f64 = 0.015;
+const LOSS_OFF: f64 = 0.005;
 
 /// One incoming stream of sound.
 #[derive(Debug)]
@@ -38,6 +45,8 @@ pub struct JitterBuffer {
     delay: DelayEstimator,
     /// Packets by the time of their first sample, in samples of the sender's clock.
     packets: BTreeMap<i64, Vec<u8>>,
+    /// How much sound one packet stands for, going by the last one that arrived. In samples.
+    packet_len: usize,
     /// The sample to decode next; `None` until the stream has started.
     next: Option<i64>,
     /// Decoded and not played yet.
@@ -49,6 +58,9 @@ pub struct JitterBuffer {
     made_up_in_a_row: usize,
     /// How much was waiting, on average over the last frames, in samples.
     level: f64,
+    /// The share of packets that are missing although the one after them could rebuild them.
+    loss: f64,
+    waits_for_next: bool,
     stats: JitterStats,
 }
 
@@ -80,11 +92,14 @@ impl JitterBuffer {
             decoder: Decoder::new()?,
             delay: DelayEstimator::default(),
             packets: BTreeMap::new(),
+            packet_len: FRAME_LEN,
             next: None,
             samples: VecDeque::new(),
             invented: 0,
             made_up_in_a_row: 0,
             level: 0.0,
+            loss: 0.0,
+            waits_for_next: false,
             stats: JitterStats::default(),
         })
     }
@@ -98,12 +113,17 @@ impl JitterBuffer {
     /// How much sound the buffer means to keep waiting, in samples.
     #[must_use]
     pub fn target(&self) -> usize {
-        self.delay.target()
+        let packets = if self.waits_for_next { 2 } else { 1 };
+        self.packet_len * packets + self.delay.target()
     }
 
     /// Takes a packet that arrived at `now` and whose first sample is number `time` of the
-    /// sender's.
+    /// sender's. What isn't an Opus packet is ignored.
     pub fn insert(&mut self, now: Instant, time: i64, packet: Vec<u8>) {
+        let Some(packet_len) = codec::duration(&packet) else {
+            tracing::debug!("a packet that isn't Opus is ignored");
+            return;
+        };
         if let Some(next) = self.next {
             if time < next.saturating_sub(RESTART_AGE) {
                 tracing::debug!("the sender's clock went back: starting again");
@@ -111,10 +131,13 @@ impl JitterBuffer {
             } else if time < next {
                 self.delay.record(now, time);
                 self.stats.late += 1;
+                // It was taken for a lost one.
+                self.loss = (self.loss - 1.0 / LOSS_WINDOW).max(0.0);
                 return;
             }
         }
         self.delay.record(now, time);
+        self.packet_len = packet_len;
         self.packets.insert(time, packet);
         while self.packets.len() > MAX_PACKETS {
             self.packets.pop_first();
@@ -151,11 +174,11 @@ impl JitterBuffer {
             return false;
         };
         let first = *first;
-        if self.waiting(first) < self.delay.target() {
+        if self.waiting(first) < self.target() {
             return false;
         }
         self.next = Some(first);
-        self.level = self.delay.target() as f64;
+        self.level = self.usual_level() as f64;
         true
     }
 
@@ -168,11 +191,17 @@ impl JitterBuffer {
                 if span > MAX_PACKETS * FRAME_LEN {
                     0
                 } else {
-                    span + FRAME_LEN
+                    span + self.packet_len
                 }
             })
         });
         packets + self.samples.len()
+    }
+
+    /// How much sound waits on average when all is well: the target is what waits after a
+    /// packet arrived, and until the next one some of it is played.
+    fn usual_level(&self) -> usize {
+        self.target() - self.packet_len.saturating_sub(FRAME_LEN) / 2
     }
 
     /// Plays a little faster or slower if too much or too little sound waits.
@@ -182,9 +211,11 @@ impl JitterBuffer {
         };
         let waiting = self.waiting(next);
         self.level += (waiting as f64 - self.level) / 8.0;
-        let target = self.delay.target();
-        let low = target * 3 / 4;
-        let high = target.max(low + FRAME_LEN);
+        let usual = self.usual_level();
+        // Long packets make the level go up and down more.
+        let ripple = self.packet_len.saturating_sub(FRAME_LEN) / 4;
+        let low = (usual * 3 / 4).saturating_sub(ripple);
+        let high = usual.max(usual * 3 / 4 + FRAME_LEN) + ripple;
         let level = self.level as usize;
         if level > high && waiting > FRAME_LEN + stretch::WINDOW {
             while self.samples.len() < stretch::WINDOW {
@@ -215,17 +246,19 @@ impl JitterBuffer {
         };
         let missing = usize::try_from(time.saturating_sub(next)).unwrap_or(0);
         if missing > 0 {
-            if self.invented > 0 || missing > MAX_PACKET_SAMPLES * 2 {
-                // Its place was already filled, or the sender was silent.
-                let skipped = missing.min(self.invented.max(FRAME_LEN));
-                self.invented = self.invented.saturating_sub(skipped);
-                self.next = if missing > MAX_PACKET_SAMPLES * 2 {
-                    Some(time)
-                } else {
-                    Some(next.saturating_add(skipped as i64))
-                };
-                if self.next == Some(time) {
-                    self.invented = 0;
+            if missing > MAX_PACKET_SAMPLES * 2 {
+                // The sender was silent.
+                self.invented = 0;
+                self.next = Some(time);
+                return self.decode_next();
+            }
+            // What was made up while nothing was here stands for what is missing, if enough
+            // still waits without it.
+            let skipped = missing.min(std::mem::take(&mut self.invented));
+            if skipped > 0 && self.waiting(next) >= self.target() + skipped {
+                self.next = Some(next.saturating_add(skipped as i64));
+                if skipped == missing {
+                    self.count_loss(missing);
                 }
                 return self.decode_next();
             }
@@ -242,6 +275,10 @@ impl JitterBuffer {
                 self.samples.extend(samples);
                 self.stats.played += 1;
                 self.made_up_in_a_row = 0;
+                self.loss -= self.loss / LOSS_WINDOW;
+                if self.loss < LOSS_OFF {
+                    self.waits_for_next = false;
+                }
             }
             _ => {
                 self.next = Some(time.saturating_add(FRAME_LEN as i64));
@@ -250,20 +287,37 @@ impl JitterBuffer {
         }
     }
 
+    /// Takes in that the place before the first packet was empty.
+    fn count_loss(&mut self, missing: usize) {
+        let carried = self.packets.first_key_value();
+        let carried = carried.map_or(0, |(_, packet)| codec::carried(packet));
+        if carried > 0 && missing <= MAX_PACKET_SAMPLES {
+            self.loss += 1.0 / LOSS_WINDOW;
+            self.waits_for_next |= self.loss > LOSS_ON;
+        }
+    }
+
     /// Fills the place of a lost packet, when the one at `time` is there and `missing` samples
     /// before it aren't.
     fn fill_gap(&mut self, time: i64, missing: usize) {
-        self.next = Some(time.saturating_sub(missing.saturating_sub(FRAME_LEN) as i64));
-        if missing <= FRAME_LEN
-            && let Some(Ok(samples)) = self
-                .packets
-                .first_key_value()
-                .map(|(_, packet)| self.decoder.recover(packet))
-        {
-            self.samples.extend(samples);
-            self.stats.recovered += 1;
-        } else {
+        let first = self.packets.first_key_value();
+        let carried = first.map_or(0, |(_, packet)| codec::carried(packet));
+        if missing > carried {
+            let filled = FRAME_LEN.min(missing - carried);
+            self.next = Some(time.saturating_sub((missing - filled) as i64));
             self.invent();
+            return;
+        }
+        self.count_loss(missing);
+        self.next = Some(time);
+        let first = self.packets.first_key_value();
+        match first.map(|(_, packet)| self.decoder.recover(packet)) {
+            Some(Ok(samples)) => {
+                let known = samples.len().saturating_sub(missing);
+                self.samples.extend(&samples[known..]);
+                self.stats.recovered += 1;
+            }
+            _ => self.invent(),
         }
     }
 

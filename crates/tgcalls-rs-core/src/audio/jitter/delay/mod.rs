@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 use std::time::Instant;
 
-use crate::audio::{FRAME_LEN, SAMPLE_RATE};
+use crate::audio::SAMPLE_RATE;
 
 #[cfg(test)]
 mod tests;
@@ -12,7 +12,7 @@ mod tests;
 const HISTORY: usize = 500;
 /// How many percent of the packets should arrive in time.
 const IN_TIME: usize = 97;
-/// The most sound that ever waits, in samples: 1 s.
+/// The longest wait, in samples: 1 s.
 const MAX_TARGET: i64 = SAMPLE_RATE as i64;
 
 /// Learns how unevenly packets arrive.
@@ -49,9 +49,8 @@ impl DelayEstimator {
         self.target = (*delay).clamp(0, MAX_TARGET);
     }
 
-    /// How much sound should wait, in samples: one frame to play from, and what the late
-    /// packets need.
+    /// How much longer than for the quickest packets to wait for the others, in samples.
     pub(super) fn target(&self) -> usize {
-        FRAME_LEN + self.target as usize
+        self.target as usize
     }
 }

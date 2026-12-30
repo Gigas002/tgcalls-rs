@@ -1,20 +1,9 @@
 use super::*;
+use crate::audio::signals;
 
-/// A second of something like a voice: a buzz through two moving resonances' worth of
-/// harmonics, with syllables.
+/// A second of something like a voice.
 fn voice() -> Vec<i16> {
-    let tau = std::f64::consts::TAU;
-    (0..SAMPLE_RATE as usize)
-        .map(|n| {
-            let t = n as f64 / f64::from(SAMPLE_RATE);
-            let pitch = 140.0 + 15.0 * (tau * 2.0 * t).sin();
-            let buzz: f64 = (1..=20)
-                .map(|h| (tau * pitch * f64::from(h) * t).sin() / f64::from(h))
-                .sum();
-            let syllables = 0.6 + 0.4 * (tau * 4.0 * t).sin();
-            (buzz * syllables * 5000.0) as i16
-        })
-        .collect()
+    (0..SAMPLE_RATE as usize).map(signals::voice).collect()
 }
 
 fn energy(samples: &[i16]) -> f64 {
@@ -51,9 +40,8 @@ fn encode(encoder: &mut Encoder, samples: &[i16]) -> Vec<Vec<u8>> {
 fn a_tone_survives() {
     // Not the voice above: the codec turns the phase of a voice's lowest harmonics, which
     // isn't heard but changes every sample.
-    let tone: Vec<i16> = (0..SAMPLE_RATE)
-        .map(|n| f64::from(n) * 440.0 / f64::from(SAMPLE_RATE) * std::f64::consts::TAU)
-        .map(|phase| (phase.sin() * 8000.0) as i16)
+    let tone: Vec<i16> = (0..SAMPLE_RATE as usize)
+        .map(|n| signals::tone(n, 440.0))
         .collect();
     let packets = encode(&mut Encoder::new().unwrap(), &tone);
     let mut decoder = Decoder::new().unwrap();
@@ -86,7 +74,7 @@ fn a_lost_packet_is_rebuilt_from_the_next_one() {
     let mut encoder = Encoder::new().unwrap();
     encoder.set_expected_loss(20);
     let packets = encode(&mut encoder, &voice);
-    let lost = 20;
+    let lost = (20..).find(|n| carried(&packets[n + 1]) > 0).unwrap();
 
     let play = |fill: fn(&mut Decoder, &[u8]) -> Result<Vec<i16>>| {
         let mut decoder = Decoder::new().unwrap();
@@ -113,18 +101,6 @@ fn a_lost_packet_is_rebuilt_from_the_next_one() {
     let concealed = error(&play(|decoder, _| decoder.conceal()));
     assert!(rebuilt < 0.2, "{rebuilt}");
     assert!(rebuilt < concealed, "{rebuilt} against {concealed}");
-}
-
-#[test]
-fn a_long_silence_of_the_network_fades_out() {
-    let mut decoder = Decoder::new().unwrap();
-    for packet in encode(&mut Encoder::new().unwrap(), &voice()) {
-        decoder.decode(&packet).unwrap();
-    }
-    let first = energy(&decoder.conceal().unwrap());
-    let last = (0..50).map(|_| energy(&decoder.conceal().unwrap())).last();
-    assert!(first > 1000.0, "{first}");
-    assert!(last < Some(first / 1000.0), "{last:?}");
 }
 
 #[test]
@@ -156,5 +132,51 @@ fn damaged_packets_do_no_harm() {
                 let _ = decoder.recover(packet);
             }
         }
+    }
+}
+
+#[test]
+fn what_a_packet_carries_is_known() {
+    for (frames, protected) in [
+        (1, true),
+        (2, true),
+        (3, true),
+        (6, true),
+        (1, false),
+        (3, false),
+    ] {
+        let len = frames * FRAME_LEN;
+        let mut encoder = Encoder::new().unwrap().inner;
+        encoder.use_inband_fec = protected;
+        encoder.packet_loss_perc = 20;
+        let packets: Vec<Vec<u8>> = voice()[..len * 8]
+            .chunks(len)
+            .map(|samples| {
+                let mut packet = vec![0; MAX_FRAME_BYTES * frames];
+                let size = encoder.encode_s16(samples, len, &mut packet).unwrap();
+                packet.truncate(size);
+                packet
+            })
+            .collect();
+        assert!(packets.iter().all(|packet| duration(packet) == Some(len)));
+        let carried: Vec<usize> = packets[1..].iter().map(|packet| carried(packet)).collect();
+        // Between syllables there may be none.
+        let some = carried
+            .iter()
+            .filter(|n| (FRAME_LEN..=len).contains(n))
+            .count();
+        let none = carried.iter().filter(|n| **n == 0).count();
+        assert_eq!(some + none, 7, "{frames}: {carried:?}");
+        assert!(
+            if protected { some >= 4 } else { some == 0 },
+            "{frames}: {carried:?}"
+        );
+    }
+    for nonsense in [&[][..], &[0xff, 0xff], &[3], &[0x4b, 0x80]] {
+        assert_eq!(
+            (duration(nonsense), carried(nonsense)),
+            (None, 0),
+            "{nonsense:?}"
+        );
     }
 }

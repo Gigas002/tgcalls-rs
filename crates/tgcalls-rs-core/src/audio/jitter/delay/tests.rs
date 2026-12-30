@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use super::*;
+use crate::audio::FRAME_LEN;
 
 /// The target after packets every 20 ms, the n-th one `late(n)` ms late.
 fn target(packets: usize, late: impl Fn(usize) -> u64) -> usize {
@@ -16,27 +17,27 @@ fn target(packets: usize, late: impl Fn(usize) -> u64) -> usize {
 const MS: usize = SAMPLE_RATE as usize / 1000;
 
 #[test]
-fn an_even_stream_needs_one_frame() {
-    assert_eq!(DelayEstimator::default().target(), FRAME_LEN);
-    assert_eq!(target(100, |_| 0), FRAME_LEN);
-    assert_eq!(target(100, |_| 300), FRAME_LEN);
+fn an_even_stream_needs_no_wait() {
+    assert_eq!(DelayEstimator::default().target(), 0);
+    assert_eq!(target(100, |_| 0), 0);
+    assert_eq!(target(100, |_| 300), 0);
 }
 
 #[test]
 fn late_packets_are_waited_for() {
-    assert_eq!(target(100, |n| (n % 4) as u64 * 10), FRAME_LEN + 30 * MS);
+    assert_eq!(target(100, |n| (n % 4) as u64 * 10), 30 * MS);
 }
 
 #[test]
 fn a_rare_delay_is_not() {
-    assert_eq!(target(500, |n| u64::from(n == 250) * 400), FRAME_LEN);
+    assert_eq!(target(500, |n| u64::from(n == 250) * 400), 0);
 }
 
 #[test]
 fn a_bad_time_is_forgotten() {
     let late = |n: usize| if n < 200 { (n % 2) as u64 * 100 } else { 0 };
-    assert_eq!(target(200, late), FRAME_LEN + 100 * MS);
-    assert_eq!(target(200 + HISTORY, late), FRAME_LEN);
+    assert_eq!(target(200, late), 100 * MS);
+    assert_eq!(target(200 + HISTORY, late), 0);
 }
 
 #[test]
@@ -50,6 +51,6 @@ fn the_wait_is_bounded_whatever_the_sender_claims() {
         for _ in 0..10 {
             estimator.record(now, 0);
         }
-        assert!(estimator.target() <= FRAME_LEN + MAX_TARGET as usize);
+        assert!(estimator.target() <= MAX_TARGET as usize);
     }
 }

@@ -1,7 +1,7 @@
 //! The voice codec of every Telegram call: Opus, with the error correction that lets a lost
 //! packet be rebuilt from the one after it.
 
-use opus_pure::{Application, OpusDecoder, OpusEncoder};
+use opus_pure::{Application, OpusDecoder, OpusEncoder, OpusMode, Repacketizer, packet as opus};
 
 use super::{FRAME_LEN, MAX_PACKET_SAMPLES, SAMPLE_RATE};
 use crate::{Error, Result};
@@ -122,19 +122,50 @@ impl Decoder {
         Ok(samples)
     }
 
-    /// Rebuilds a lost frame from the packet after it, which still has to be
-    /// [decoded](Self::decode) itself. Without anything to rebuild it from, this conceals it.
+    /// Rebuilds the end of a lost packet from the packet after it: as much as that
+    /// [carries](carried). It still has to be [decoded](Self::decode) itself.
     ///
     /// # Errors
     ///
     /// [`Error::Audio`] if `next` isn't an Opus packet.
     pub fn recover(&mut self, next: &[u8]) -> Result<Vec<i16>> {
-        let mut samples = vec![0; FRAME_LEN];
+        let len = opus::samples_per_frame(next, SAMPLE_RATE as i32).map_err(audio_error)?;
+        let mut samples = vec![0; len];
         self.inner
-            .decode_fec_s16(next, FRAME_LEN, &mut samples)
+            .decode_fec_s16(next, len, &mut samples)
             .map_err(audio_error)?;
         Ok(samples)
     }
+}
+
+/// How many samples a packet stands for; `None` if it isn't an Opus packet.
+#[must_use]
+pub fn duration(packet: &[u8]) -> Option<usize> {
+    opus::samples_48k(packet).ok().filter(|len| *len > 0)
+}
+
+/// How many of the samples before it a packet has a second copy of, for
+/// [`Decoder::recover`].
+#[must_use]
+pub fn carried(packet: &[u8]) -> usize {
+    read_carried(packet).unwrap_or(0)
+}
+
+fn read_carried(packet: &[u8]) -> opus_pure::Result<usize> {
+    if opus::mode(packet)? == OpusMode::CeltOnly {
+        return Ok(0);
+    }
+    let len = opus::samples_per_frame(packet, SAMPLE_RATE as i32)?;
+    let mut frames = Repacketizer::new();
+    frames.cat(packet)?;
+    let first = frames.out_range(0, 1)?;
+    // RFC 6716 §4.2.3: after a bit for each 20 ms that says whether there is a voice comes one
+    // that says whether there is a second copy; for stereo, all of that twice.
+    let voice_bits = len.div_ceil(FRAME_LEN);
+    let bits = first.get(1).copied().unwrap_or(0);
+    let mono = bits >> (7 - voice_bits) & 1 == 1;
+    let side = opus::channels(packet)? == 2 && bits >> (6 - 2 * voice_bits) & 1 == 1;
+    Ok(if mono || side { len } else { 0 })
 }
 
 fn audio_error(e: opus_pure::Error) -> Error {

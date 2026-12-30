@@ -2,6 +2,8 @@
 
 pub mod codec;
 pub mod jitter;
+#[cfg(test)]
+mod signals;
 
 pub use codec::{Decoder, Encoder};
 pub use jitter::JitterBuffer;
