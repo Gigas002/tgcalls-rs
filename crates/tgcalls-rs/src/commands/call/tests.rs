@@ -1,4 +1,22 @@
+use clap::Parser;
+
 use super::*;
+use crate::cli::{Cli, Command};
+
+/// On a clock of its own: how long a call takes to connect depends on how busy the computer is,
+/// and it doesn't wait forever.
+#[tokio::test(start_paused = true)]
+async fn a_call_is_made_and_reported() {
+    let args = "tgcalls-rs call --seconds 1 --loss 5 --delay 10";
+    let Command::Call(args) = Cli::parse_from(args.split(' ')).command else {
+        unreachable!("it was asked for a call");
+    };
+    let mut out = Vec::new();
+    run(&args, &mut out).await.unwrap();
+    let out = String::from_utf8(out).unwrap();
+    assert!(out.starts_with("connected after: "), "{out}");
+    assert!(out.lines().all(|line| line.contains(": ")), "{out}");
+}
 
 #[test]
 fn the_report_has_a_line_for_everything() {

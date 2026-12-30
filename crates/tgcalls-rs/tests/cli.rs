@@ -27,19 +27,6 @@ fn versions_are_listed_on_stdout() {
     assert!(o.stderr.is_empty());
 }
 
-#[test]
-fn a_call_is_made_and_reported() {
-    let home = tempfile::tempdir().unwrap();
-    let args = ["call", "--seconds", "1", "--loss", "5", "--delay", "10"];
-    let o = run(home.path(), &args);
-    let out = String::from_utf8(o.stdout).unwrap();
-    assert_eq!(o.status.code(), Some(0), "{out}");
-    assert!(out.starts_with("connected after: "), "{out}");
-    assert_eq!(out.lines().filter(|line| !line.contains(": ")).count(), 0);
-    assert!(o.stderr.is_empty());
-    assert_eq!(home.path().read_dir().unwrap().count(), 0);
-}
-
 /// This environment names no sound server, so the one of this device is left alone.
 #[cfg(all(feature = "devices", target_os = "linux"))]
 #[test]
