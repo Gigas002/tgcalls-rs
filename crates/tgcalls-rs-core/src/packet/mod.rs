@@ -27,8 +27,9 @@ const SEQ_LEN: usize = 4;
 /// The message key, the counter and one byte of data.
 const MIN_PACKET_LEN: usize = MSG_KEY_LEN + SEQ_LEN + 1;
 const MAX_PACKET_LEN: usize = 128 * 1024;
-/// The two highest bits of the counter's field are flags of the older framing.
-const COUNTER_MASK: u32 = (1 << 30) - 1;
+/// The two highest bits of the counter's field are flags of the framing with
+/// acknowledgements.
+pub(crate) const COUNTER_MASK: u32 = (1 << 30) - 1;
 
 /// What a cipher's packets are for: each uses its own parts of the call's key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,16 +67,28 @@ impl PacketCipher {
     /// [`Error::PacketSize`] if `data` is empty or the packet would be longer than the peer
     /// accepts, [`Error::PacketsExhausted`] once the counter reaches its limit.
     pub fn seal(&mut self, data: &[u8]) -> Result<Vec<u8>> {
-        let len = data.len().saturating_add(MSG_KEY_LEN + SEQ_LEN);
-        check_len(len)?;
+        check_len(data.len().saturating_add(MSG_KEY_LEN + SEQ_LEN))?;
+        let counter = self.next_counter()?;
+        self.seal_as(counter, data)
+    }
+
+    /// The next number for a packet, or for a message in one.
+    pub(crate) fn next_counter(&mut self) -> Result<u32> {
         if self.sent == COUNTER_MASK {
             return Err(Error::PacketsExhausted);
         }
         self.sent += 1;
+        Ok(self.sent)
+    }
 
+    /// Encrypts `data` under a number of [`next_counter`](Self::next_counter), with or without
+    /// flags. No two packets may have the same.
+    pub(crate) fn seal_as(&self, seq: u32, data: &[u8]) -> Result<Vec<u8>> {
+        let len = data.len().saturating_add(MSG_KEY_LEN + SEQ_LEN);
+        check_len(len)?;
         let mut packet = Vec::with_capacity(len);
         packet.extend_from_slice(&[0; MSG_KEY_LEN]);
-        packet.extend_from_slice(&self.sent.to_be_bytes());
+        packet.extend_from_slice(&seq.to_be_bytes());
         packet.extend_from_slice(data);
         let (head, body) = packet.split_at_mut(MSG_KEY_LEN);
         let msg_key = self.seal.msg_key(body);
@@ -92,6 +105,11 @@ impl PacketCipher {
     /// made with this call's key for this channel and direction, [`Error::PacketReplayed`] if
     /// it was received before.
     pub fn open(&mut self, packet: &[u8]) -> Result<Vec<u8>> {
+        self.open_with_seq(packet).map(|(_, data)| data)
+    }
+
+    /// Decrypts a packet; its number with the flags, and its data.
+    pub(crate) fn open_with_seq(&mut self, packet: &[u8]) -> Result<(u32, Vec<u8>)> {
         check_len(packet.len())?;
         let Some((msg_key, body)) = packet.split_first_chunk::<MSG_KEY_LEN>() else {
             return Err(Error::PacketSize { len: packet.len() });
@@ -104,12 +122,13 @@ impl PacketCipher {
         let Some((seq, _)) = plain.split_first_chunk::<SEQ_LEN>() else {
             return Err(Error::PacketSize { len: packet.len() });
         };
-        let counter = u32::from_be_bytes(*seq) & COUNTER_MASK;
+        let seq = u32::from_be_bytes(*seq);
+        let counter = seq & COUNTER_MASK;
         if !self.received.accept(counter) {
             return Err(Error::PacketReplayed { counter });
         }
         plain.drain(..SEQ_LEN);
-        Ok(plain)
+        Ok((seq, plain))
     }
 }
 

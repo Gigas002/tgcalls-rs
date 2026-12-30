@@ -36,7 +36,7 @@ pub enum Error {
         reason: String,
     },
     /// A signaling message is longer than any real one.
-    #[error("a signaling message is longer than 2 MiB")]
+    #[error("a signaling message is too long")]
     MessageSize,
     /// A signaling message's compressed data is damaged.
     #[error("cannot decompress a signaling message")]
