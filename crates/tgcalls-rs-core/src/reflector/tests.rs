@@ -160,9 +160,8 @@ fn a_name_has_an_address_of_its_own() {
 
 #[test]
 fn the_tag_is_not_shown() {
-    let shown = format!("{:?}", reflector(TAG, Instant::now()));
-    assert!(
-        !shown.contains("peer_tag") && !shown.contains("160"),
-        "{shown}"
+    assert_eq!(
+        format!("{:?}", relay(Transport::Udp)),
+        "Relay { number: 3, address: 192.0.2.7:598, transport: Udp, .. }"
     );
 }
