@@ -1,7 +1,7 @@
 use std::num::NonZeroU32;
 use std::time::Instant;
 
-use tgcalls_rs_core::reflector::{Reflector, Relay};
+use tgcalls_rs_core::reflector::{Reflector, Relay, Transport};
 
 use super::*;
 
@@ -18,6 +18,7 @@ async fn packets_are_passed_on_and_counted() {
         let relay = Relay {
             number: 1,
             address,
+            transport: Transport::Udp,
             peer_tag,
         };
         let now = Instant::now();

@@ -4,7 +4,7 @@
 use std::collections::VecDeque;
 use std::net::SocketAddr;
 
-use super::{PEER_TAG_LEN, PREFIX_LEN, RELAYS_OWN};
+use super::{PEER_TAG_LEN, PREFIX_LEN, RELAYS_OWN, STREAM_HELLO};
 
 #[cfg(test)]
 mod tests;
@@ -26,6 +26,10 @@ impl Switchboard {
         if rest.starts_with(&RELAYS_OWN) {
             self.remember(*tags, source);
             return Some((source, [&tags[..], &RELAYS_OWN, &[0; 4]].concat()));
+        }
+        if rest == STREAM_HELLO {
+            self.remember(*tags, source);
+            return None;
         }
         let mut senders = *tags;
         senders[PREFIX_LEN..].copy_from_slice(rest.get(..4)?);

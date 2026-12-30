@@ -6,12 +6,12 @@ use std::collections::VecDeque;
 use std::iter;
 use std::net::{Ipv6Addr, SocketAddr};
 use std::num::NonZeroU32;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use str0m::net::Protocol;
 
 use super::Packet;
-use crate::reflector::{Name, Reflector, Relay};
+use crate::reflector::{Name, Reflector, Relay, Transport};
 use crate::{Error, Result};
 
 #[cfg(test)]
@@ -21,11 +21,17 @@ mod tests;
 /// be reached from the device's own addresses.
 pub(super) const PROTOCOL: Protocol = Protocol::SslTcp;
 
+/// How long to do without the relays that are reached by TCP. Where datagrams get through they
+/// are of no use: what is lost on the way holds up everything after it.
+const TCP_DELAY: Duration = Duration::from_secs(1);
+
 /// All relays of a call, from all addresses of this device.
 #[derive(Debug)]
 pub(super) struct Relays {
     relays: Vec<Relay>,
     hosts: Vec<Host>,
+    /// When to turn to TCP, while there are relays for it that aren't used yet.
+    tcp_at: Option<Instant>,
     /// How many hosts there have been.
     counted: u16,
     found: VecDeque<Found>,
@@ -50,6 +56,7 @@ pub(super) struct Found {
     pub(super) name: Name,
     /// The relay's port, which belongs to the name.
     pub(super) port: u16,
+    pub(super) transport: Transport,
 }
 
 /// What a packet that came in is.
@@ -64,9 +71,11 @@ pub(super) enum Received {
 }
 
 impl Relays {
-    pub(super) fn new(relays: Vec<Relay>) -> Self {
+    pub(super) fn new(now: Instant, relays: Vec<Relay>) -> Self {
+        let tcp = relays.iter().any(|relay| relay.transport == Transport::Tcp);
         Self {
             relays,
+            tcp_at: tcp.then_some(now + TCP_DELAY),
             hosts: Vec::new(),
             counted: 0,
             found: VecDeque::new(),
@@ -75,24 +84,61 @@ impl Relays {
 
     /// Goes to the relays from another address of this device.
     pub(super) fn add_host(&mut self, now: Instant, local: SocketAddr) -> Result<()> {
-        let reachable = |relay: &&Relay| relay.address.is_ipv4() == local.is_ipv4();
-        let reflectors: Vec<Reflector> = self
-            .relays
-            .iter()
-            .filter(reachable)
-            .map(|relay| Ok(Reflector::new(relay.clone(), random_tag()?, now)))
-            .collect::<Result<_>>()?;
-        if !reflectors.is_empty() {
-            self.counted = self.counted.wrapping_add(1);
-            // Like a name's address, but with the number of no relay.
-            let ip = Ipv6Addr::new(0x100, 0, 0, 0, 0, 0xffff, 0, self.counted);
-            self.hosts.push(Host {
-                local,
-                stand_in: (ip, 1).into(),
-                reflectors,
-            });
+        self.counted = self.counted.wrapping_add(1);
+        // Like a name's address, but with the number of no relay.
+        let ip = Ipv6Addr::new(0x100, 0, 0, 0, 0, 0xffff, 0, self.counted);
+        self.hosts.push(Host {
+            local,
+            stand_in: (ip, 1).into(),
+            reflectors: Vec::new(),
+        });
+        let index = self.hosts.len() - 1;
+        self.join(now, index, Transport::Udp)?;
+        if self.tcp_at.is_none() {
+            self.join(now, index, Transport::Tcp)?;
         }
         Ok(())
+    }
+
+    /// Goes to all relays of a kind that a host can reach.
+    fn join(&mut self, now: Instant, host: usize, transport: Transport) -> Result<()> {
+        let host = &mut self.hosts[host];
+        for relay in &self.relays {
+            let reachable = relay.address.is_ipv4() == host.local.is_ipv4();
+            if relay.transport != transport || !reachable {
+                continue;
+            }
+            let reflector = Reflector::new(relay.clone(), random_tag()?, now);
+            if reflector.is_ready() {
+                self.found.push_back(host.found(&reflector));
+            }
+            host.reflectors.push(reflector);
+        }
+        Ok(())
+    }
+
+    /// Turns to TCP when it took too long to connect without.
+    pub(super) fn handle_timeout(&mut self, now: Instant, connected: bool) -> Result<()> {
+        match self.tcp_at {
+            Some(_) if connected => self.tcp_at = Some(now + TCP_DELAY),
+            Some(at) if now >= at => {
+                self.tcp_at = None;
+                for index in 0..self.hosts.len() {
+                    self.join(now, index, Transport::Tcp)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// The connection from `local` to a relay that is reached by TCP broke.
+    pub(super) fn disconnected(&mut self, now: Instant, local: SocketAddr, relay: SocketAddr) {
+        let hosts = self.hosts.iter_mut().filter(|host| host.local == local);
+        hosts
+            .flat_map(|host| &mut host.reflectors)
+            .filter(|r| (r.relay(), r.transport()) == (relay, Transport::Tcp))
+            .for_each(|reflector| reflector.forgotten(now));
     }
 
     /// Leaves the relays that were reached from an address this device doesn't have any more.
@@ -120,6 +166,7 @@ impl Relays {
                     data: reflector.poll_hello(now)?,
                     source: host.local,
                     destination: reflector.relay(),
+                    transport: reflector.transport(),
                 })
             })
         })
@@ -127,7 +174,10 @@ impl Relays {
 
     pub(super) fn poll_timeout(&self) -> Option<Instant> {
         let reflectors = self.hosts.iter().flat_map(|host| &host.reflectors);
-        reflectors.map(Reflector::poll_timeout).min()
+        reflectors
+            .map(Reflector::poll_timeout)
+            .chain(self.tcp_at)
+            .min()
     }
 
     /// What to send for a packet of WebRTC's; `None` if there is no such way.
@@ -141,6 +191,7 @@ impl Relays {
         Some(Packet {
             source: host.local,
             destination: reflector.relay(),
+            transport: reflector.transport(),
             data: reflector.wrap(name, &packet.data),
         })
     }
@@ -151,30 +202,40 @@ impl Relays {
             if host.local != packet.destination {
                 continue;
             }
-            let mut reflectors = host.reflectors.iter_mut();
-            let Some(reflector) = reflectors.find(|r| r.relay() == packet.source) else {
+            let mut reflectors = host.reflectors.iter();
+            let sender = (packet.source, packet.transport);
+            let Some(index) = reflectors.position(|r| (r.relay(), r.transport()) == sender) else {
                 continue;
             };
+            let reflector = &mut host.reflectors[index];
             let known = reflector.is_ready();
             let received = reflector.receive(&packet.data);
             let port = packet.source.port();
             if !known && reflector.is_ready() {
-                self.found.push_back(Found {
-                    local: host.local,
-                    stand_in: host.stand_in,
-                    name: reflector.name(),
-                    port,
-                });
+                self.found.push_back(host.found(&host.reflectors[index]));
             }
             return received.map_or(Received::Nothing, |(from, data)| {
                 Received::Relayed(Packet {
                     source: from.address(port),
                     destination: host.stand_in,
+                    transport: packet.transport,
                     data: data.to_vec(),
                 })
             });
         }
         Received::Direct
+    }
+}
+
+impl Host {
+    fn found(&self, reflector: &Reflector) -> Found {
+        Found {
+            local: self.local,
+            stand_in: self.stand_in,
+            name: reflector.name(),
+            port: reflector.relay().port(),
+            transport: reflector.transport(),
+        }
     }
 }
 

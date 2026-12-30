@@ -26,7 +26,7 @@ use str0m::{Candidate, Input, Rtc, RtcError};
 use crate::audio::FRAME_LEN;
 use crate::audio::jitter::JitterStats;
 use crate::key::{CallKey, Role};
-use crate::reflector::Name;
+use crate::reflector::{Name, Transport};
 use crate::server::{self, Server};
 use crate::signaling::{MediaState, Message, SignalingLink};
 use crate::{Error, Result};
@@ -58,9 +58,6 @@ const REPORT_INTERVAL: Duration = Duration::from_secs(1);
 const MAX_HELD_CANDIDATES: usize = 100;
 /// The most packets of the handshake that are kept until there is a way to answer them.
 const MAX_HELD_HANDSHAKE: usize = 16;
-/// The priority of an address at a relay, less the relay's place: what RFC 8445 makes of type
-/// preference 2, as WebRTC has it for relays.
-const RELAY_PRIORITY: u32 = (2 << 24) + (65535 << 8) + 255;
 /// The largest datagram peers send: what fits into an Ethernet frame.
 const MAX_DATAGRAM: usize = 1500;
 
@@ -81,19 +78,23 @@ pub enum Output {
     Timeout(Instant),
     /// Send this to the peer with `phone.sendSignalingData`.
     Signaling(Vec<u8>),
-    /// Send this datagram.
+    /// Send this.
     Packet(Packet),
     /// Something to tell the user.
     Event(Event),
 }
 
-/// A datagram.
+/// A packet on its way.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Packet {
-    /// The address of this side: one that was given to [`Call::add_host`].
+    /// Where it comes from. When it is sent, one of the addresses that were given to
+    /// [`Call::add_host`], also by TCP.
     pub source: SocketAddr,
-    /// The address of the other side.
+    /// Where it goes to.
     pub destination: SocketAddr,
+    /// What carries it. By TCP, connect first if there is no connection yet, and tell
+    /// [`Call::disconnected`] when there isn't any more.
+    pub transport: Transport,
     /// The content.
     pub data: Vec<u8>,
 }
@@ -212,7 +213,7 @@ impl Call {
             described: None,
             peer_described: false,
             peer_to_peer: settings.peer_to_peer,
-            relays: Relays::new(server::relays(&settings.servers)),
+            relays: Relays::new(now, server::relays(&settings.servers)),
             hosts: Vec::new(),
             addresses: Vec::new(),
             announced: 0,
@@ -263,6 +264,7 @@ impl Call {
             local: address,
             candidates: Vec::new(),
         });
+        self.use_found(now);
         if self.peer_to_peer {
             let line = CandidateLine::parse(&candidate.to_sdp_string());
             self.add_candidate(address, candidate);
@@ -303,6 +305,12 @@ impl Call {
         }
     }
 
+    fn use_found(&mut self, now: Instant) {
+        while let Some(found) = self.relays.poll_found() {
+            self.add_found(now, &found);
+        }
+    }
+
     /// The peer can reach us at one more relay.
     fn add_found(&mut self, now: Instant, found: &Found) {
         let Found {
@@ -310,13 +318,20 @@ impl Call {
             stand_in,
             name,
             port,
+            transport,
         } = *found;
         let candidate = Candidate::relayed(stand_in, local, relays::PROTOCOL);
         match candidate {
             Ok(candidate) => self.add_candidate(local, candidate),
             Err(e) => tracing::warn!("relays can't be used: {e}"),
         }
-        let priority = RELAY_PRIORITY - (u32::from(name.number) << 8);
+        // As RFC 8445 computes it, with the preferences WebRTC has for relays.
+        let preference = match transport {
+            Transport::Udp => 2_u32,
+            Transport::Tcp => 1,
+        };
+        let place = 65535 - u32::from(name.number);
+        let priority = (preference << 24) + (place << 8) + 255;
         self.addresses.push(Address {
             local,
             line: format!(
@@ -335,12 +350,16 @@ impl Call {
         }
     }
 
-    /// Takes a datagram that came in. One that isn't part of the call is ignored.
+    /// The connection by TCP from one of this device's addresses to a server can't be made or
+    /// is lost. It is tried again.
+    pub fn disconnected(&mut self, now: Instant, host: SocketAddr, server: SocketAddr) {
+        self.relays.disconnected(now, host, server);
+    }
+
+    /// Takes a packet that came in. One that isn't part of the call is ignored.
     pub fn receive_packet(&mut self, now: Instant, packet: &Packet) {
         let received = self.relays.receive(packet);
-        while let Some(found) = self.relays.poll_found() {
-            self.add_found(now, &found);
-        }
+        self.use_found(now);
         match received {
             Received::Direct => self.receive_content(now, packet),
             Received::Relayed(packet) => self.receive_content(now, &packet),
@@ -471,6 +490,7 @@ impl Call {
                     let packet = self.relays.wrap(Packet {
                         source: transmit.source,
                         destination: transmit.destination,
+                        transport: Transport::Udp,
                         data: transmit.contents.into(),
                     });
                     if let Some(packet) = packet {
@@ -519,6 +539,10 @@ impl Call {
             .last_received
             .is_some_and(|last| now.saturating_duration_since(last) < RECEIVE_TIMEOUT);
         let connected = self.rtc.is_connected() && heard;
+        if let Err(e) = self.relays.handle_timeout(now, connected) {
+            tracing::warn!("TCP can't be used: {e}");
+        }
+        self.use_found(now);
         if let Some(state) = self.connection.update(now, connected) {
             self.events.push_back(Event::State(state));
         }

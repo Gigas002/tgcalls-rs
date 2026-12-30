@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-use crate::reflector::{PEER_TAG_LEN, Relay};
+use crate::reflector::{PEER_TAG_LEN, Relay, Transport};
 
 #[cfg(test)]
 mod tests;
@@ -45,7 +45,7 @@ impl fmt::Debug for ServerKind {
     }
 }
 
-/// The relays among `servers` that are reached by UDP, one for each address.
+/// The relays among `servers`, one for each address.
 pub(crate) fn relays(servers: &[Server]) -> Vec<Relay> {
     let ids: BTreeSet<i64> = servers.iter().map(|server| server.id).collect();
     let relays = servers.iter().flat_map(|server| {
@@ -56,14 +56,11 @@ pub(crate) fn relays(servers: &[Server]) -> Vec<Relay> {
             Some(Relay {
                 number: number.try_into().ok()?,
                 address: (address, server.port).into(),
+                transport: if tcp { Transport::Tcp } else { Transport::Udp },
                 peer_tag,
             })
         };
-        addresses
-            .into_iter()
-            .flatten()
-            .filter(move |_| !tcp)
-            .filter_map(relay)
+        addresses.into_iter().flatten().filter_map(relay)
     });
     relays.collect()
 }

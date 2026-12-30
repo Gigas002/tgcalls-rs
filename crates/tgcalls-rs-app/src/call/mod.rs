@@ -7,6 +7,7 @@ use tgcalls_rs_core::audio::FRAME_LEN;
 use tgcalls_rs_core::audio::jitter::JitterStats;
 use tgcalls_rs_core::call::{Event, Output, Packet, Settings, State};
 use tgcalls_rs_core::key::CallKey;
+use tgcalls_rs_core::reflector::Transport;
 use tgcalls_rs_core::signaling::MediaState;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -222,7 +223,8 @@ impl Driver {
                     self.statistics.packets.1 += 1;
                     self.statistics.bytes.1 += len as u64;
                     let data = buffer[..len].to_vec();
-                    let packet = Packet { source, destination, data };
+                    let transport = Transport::Udp;
+                    let packet = Packet { source, destination, transport, data };
                     self.call.receive_packet(clock::now(), &packet);
                 }
                 () = &mut sleep => {}
@@ -271,6 +273,8 @@ impl Driver {
         loop {
             let event = match self.call.poll(now) {
                 Output::Timeout(at) => return at,
+                // Connections by TCP aren't made yet.
+                Output::Packet(packet) if packet.transport == Transport::Tcp => continue,
                 Output::Packet(packet) => {
                     self.statistics.packets.0 += 1;
                     self.statistics.bytes.0 += packet.data.len() as u64;

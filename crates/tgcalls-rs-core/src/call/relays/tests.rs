@@ -8,16 +8,20 @@ fn relay(number: u8, address: &str) -> Relay {
     Relay {
         number,
         address: (address.parse::<std::net::IpAddr>().unwrap(), PORT).into(),
+        transport: Transport::Udp,
         peer_tag: [number; 16],
     }
 }
 
 fn relays() -> Relays {
-    Relays::new(vec![
-        relay(1, "192.0.2.1"),
-        relay(1, "2001:db8::1"),
-        relay(2, "192.0.2.2"),
-    ])
+    Relays::new(
+        Instant::now(),
+        vec![
+            relay(1, "192.0.2.1"),
+            relay(1, "2001:db8::1"),
+            relay(2, "192.0.2.2"),
+        ],
+    )
 }
 
 /// What a relay says to a hello.
@@ -25,7 +29,7 @@ fn answer(hello: Packet) -> Packet {
     Packet {
         source: hello.destination,
         destination: hello.source,
-        data: hello.data,
+        ..hello
     }
 }
 
@@ -84,6 +88,7 @@ fn packets_go_to_the_relay_of_the_name() {
     let packet = |source, destination| Packet {
         source,
         destination,
+        transport: Transport::Udp,
         data: b"content".to_vec(),
     };
     for (number, relay) in [(1, "192.0.2.1:598"), (2, "192.0.2.2:598")] {
@@ -129,8 +134,47 @@ fn what_is_not_of_a_relay_passes() {
     let packet = Packet {
         source: local,
         destination: ([10, 0, 0, 2], 4000).into(),
+        transport: Transport::Udp,
         data: b"content".to_vec(),
     };
     assert_eq!(relays.receive(&answer(packet.clone())), Received::Direct);
     assert_eq!(relays.wrap(packet.clone()), Some(packet));
+}
+
+#[test]
+fn tcp_is_for_when_nothing_else_connects() {
+    let start = Instant::now();
+    let tcp = Relay {
+        transport: Transport::Tcp,
+        ..relay(2, "192.0.2.2")
+    };
+    let server = tcp.address;
+    let mut relays = Relays::new(start, vec![relay(1, "192.0.2.1"), tcp]);
+    let [local, other] = [4000, 5000].map(|port| ([10, 0, 0, 1], port).into());
+    let hellos = |relays: &mut Relays, now, connected| {
+        relays.handle_timeout(now, connected).unwrap();
+        iter::from_fn(|| relays.poll_hello(now))
+            .filter(|hello| hello.transport == Transport::Tcp)
+            .map(|hello| (hello.source, hello.destination))
+            .collect::<Vec<_>>()
+    };
+    relays.add_host(start, local).unwrap();
+    let moment = Duration::from_millis(1);
+    let connected = start + TCP_DELAY - moment;
+    assert_eq!(hellos(&mut relays, connected, true), []);
+    let mut now = connected + TCP_DELAY;
+    assert_eq!(hellos(&mut relays, now - moment, false), []);
+    assert_eq!(hellos(&mut relays, now, false), [(local, server)]);
+    assert_eq!(relays.poll_found().unwrap().transport, Transport::Tcp);
+
+    // From now on for every address.
+    relays.add_host(now, other).unwrap();
+    assert_eq!(hellos(&mut relays, now, true), [(other, server)]);
+    assert_eq!(relays.poll_found().unwrap().local, other);
+
+    now += Duration::from_secs(1);
+    relays.disconnected(now, other, server);
+    assert_eq!(hellos(&mut relays, now, true), []);
+    now += Duration::from_secs(1);
+    assert_eq!(hellos(&mut relays, now, true), [(other, server)]);
 }

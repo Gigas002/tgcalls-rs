@@ -1,13 +1,18 @@
 use std::num::NonZeroU32;
 use std::time::Instant;
 
-use super::super::{Reflector, Relay};
+use super::super::{Reflector, Relay, Transport};
 use super::*;
 
 fn side(tag: u32) -> (Reflector, SocketAddr) {
+    side_by(Transport::Udp, tag)
+}
+
+fn side_by(transport: Transport, tag: u32) -> (Reflector, SocketAddr) {
     let relay = Relay {
         number: 1,
         address: ([192, 0, 2, 1], 598).into(),
+        transport,
         peer_tag: [5; PEER_TAG_LEN],
     };
     let tag = NonZeroU32::new(tag).unwrap();
@@ -36,6 +41,19 @@ fn packets_reach_the_side_they_name() {
         assert_eq!(address, sides[to].1);
         assert_eq!(sides[to].0.receive(&packet), Some((name, &b"to you"[..])));
     }
+}
+
+#[test]
+fn a_hello_by_tcp_gets_no_answer_but_counts() {
+    let mut switchboard = Switchboard::default();
+    let mut sides = [1, 2].map(|tag| side_by(Transport::Tcp, tag));
+    for (reflector, address) in &mut sides {
+        let hello = reflector.poll_hello(reflector.poll_timeout()).unwrap();
+        assert_eq!(switchboard.receive(*address, &hello), None);
+    }
+    let [a, b] = sides;
+    let packet = a.0.wrap(b.0.name(), b"to you");
+    assert_eq!(switchboard.receive(a.1, &packet), Some((b.1, packet)));
 }
 
 #[test]

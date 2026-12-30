@@ -9,12 +9,16 @@ fn name(tag: u32) -> Name {
 }
 
 fn reflector(tag: u32, now: Instant) -> Reflector {
-    let relay = Relay {
+    Reflector::new(relay(Transport::Udp), name(tag).tag, now)
+}
+
+fn relay(transport: Transport) -> Relay {
+    Relay {
         number: 3,
         address: "192.0.2.7:598".parse().unwrap(),
+        transport,
         peer_tag: std::array::from_fn(|i| 0xa0 + i as u8),
-    };
-    Reflector::new(relay, name(tag).tag, now)
+    }
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -66,6 +70,20 @@ fn hellos_are_rare_once_the_relay_answered() {
     assert!(reflector.is_ready());
     assert_eq!(hello(&mut reflector).0, HELLO_INTERVAL * 2);
     assert_eq!(hello(&mut reflector).0, HELLO_INTERVAL * 2 + KEEP_INTERVAL);
+}
+
+#[test]
+fn a_relay_reached_by_tcp_is_ready_and_hears_of_a_new_connection() {
+    let start = Instant::now();
+    let mut reflector = Reflector::new(relay(Transport::Tcp), name(TAG).tag, start);
+    assert!(reflector.is_ready());
+    let hello = "a0a1a2a3a4a5a6a7a8a9aaab7856341200000000";
+    assert_eq!(hex(&reflector.poll_hello(start).unwrap()), hello);
+    assert_eq!(reflector.poll_timeout(), start + KEEP_INTERVAL);
+    let later = start + Duration::from_secs(1);
+    reflector.forgotten(later);
+    assert_eq!(reflector.poll_hello(later), None);
+    assert!(reflector.poll_hello(later + HELLO_INTERVAL).is_some());
 }
 
 #[test]

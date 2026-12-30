@@ -22,16 +22,16 @@ fn relays_are_counted_by_their_id() {
     let relays = relays(&servers);
     let found: Vec<_> = relays
         .iter()
-        .map(|relay| (relay.number, relay.address.ip(), relay.peer_tag[0]))
+        .map(|relay| (relay.number, relay.address.ip(), relay.transport))
         .collect();
-    let last = [192, 0, 2, 30].into();
-    let first = [192, 0, 2, 251].into();
-    // The one that is reached by TCP counts, too.
+    let [first, second, last] = [251, 7, 30].map(|n| [192, 0, 2, n].into());
+    let (tcp, udp) = (Transport::Tcp, Transport::Udp);
     let wanted = [
-        (3, last, 30),
-        (1, first, 251),
-        (1, v6.into(), 251),
-        (3, last, 30),
+        (3, last, udp),
+        (2, second, tcp),
+        (1, first, udp),
+        (1, v6.into(), udp),
+        (3, last, udp),
     ];
     assert_eq!(found, wanted);
 }

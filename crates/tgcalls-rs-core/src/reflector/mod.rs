@@ -26,9 +26,20 @@ const HEADER_LEN: usize = PEER_TAG_LEN + 4 + 4;
 const RELAYS_OWN: [u8; 12] = [0xff; 12];
 /// The rest of a hello.
 const HELLO: [u8; 12] = [0xfe, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0, 0, 0, 123];
+/// What follows the tags in a hello by TCP.
+const STREAM_HELLO: [u8; 4] = [0; 4];
 /// How often to say hello until the relay answers, and then so it doesn't forget this side.
-const HELLO_INTERVAL: Duration = Duration::from_millis(500);
+pub(crate) const HELLO_INTERVAL: Duration = Duration::from_millis(500);
 const KEEP_INTERVAL: Duration = Duration::from_secs(10);
+
+/// What carries packets to a server and back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Transport {
+    /// Datagrams.
+    Udp,
+    /// A connection, on which every packet comes after its length.
+    Tcp,
+}
 
 /// A relay, as the server describes it to both sides.
 #[derive(Clone, PartialEq, Eq)]
@@ -37,6 +48,8 @@ pub struct Relay {
     pub number: u8,
     /// Where it is.
     pub address: SocketAddr,
+    /// How it is reached.
+    pub transport: Transport,
     /// Its tag for this call.
     pub peer_tag: [u8; PEER_TAG_LEN],
 }
@@ -46,6 +59,7 @@ impl fmt::Debug for Relay {
         f.debug_struct("Relay")
             .field("number", &self.number)
             .field("address", &self.address)
+            .field("transport", &self.transport)
             .finish_non_exhaustive()
     }
 }
@@ -124,8 +138,9 @@ impl Reflector {
                 number: relay.number,
                 tag,
             },
+            // One that is reached by TCP doesn't answer: it is there once it is connected.
+            ready: relay.transport == Transport::Tcp,
             relay,
-            ready: false,
             next_hello: now,
         }
     }
@@ -134,6 +149,17 @@ impl Reflector {
     #[must_use]
     pub fn relay(&self) -> SocketAddr {
         self.relay.address
+    }
+
+    /// How it is reached.
+    #[must_use]
+    pub fn transport(&self) -> Transport {
+        self.relay.transport
+    }
+
+    /// The connection to the relay broke: it has to hear of this side again.
+    pub fn forgotten(&mut self, now: Instant) {
+        self.next_hello = now + HELLO_INTERVAL;
     }
 
     /// What this side is called there.
@@ -165,7 +191,11 @@ impl Reflector {
             HELLO_INTERVAL
         };
         self.next_hello = now + interval;
-        Some([&self.tags(self.name)[..], &RELAYS_OWN, &HELLO].concat())
+        let tags = self.tags(self.name);
+        Some(match self.relay.transport {
+            Transport::Udp => [&tags[..], &RELAYS_OWN, &HELLO].concat(),
+            Transport::Tcp => [&tags[..], &STREAM_HELLO].concat(),
+        })
     }
 
     /// The packet that brings `data` to the side called `to` at this relay.

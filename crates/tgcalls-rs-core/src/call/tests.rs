@@ -109,6 +109,10 @@ fn relayed(count: u8) -> Settings {
     }
 }
 
+fn is_tcp(server: &Server) -> bool {
+    matches!(server.kind, ServerKind::Reflector { tcp: true, .. })
+}
+
 enum Mail {
     Signaling(Vec<u8>),
     Packet(Packet),
@@ -129,6 +133,8 @@ struct World {
     cut: bool,
     /// Nothing gets through from one side straight to the other.
     walled: bool,
+    /// Only TCP gets through.
+    no_datagrams: bool,
     relays: Vec<(Server, Switchboard)>,
     /// How many packets went straight to the other side, and through relays.
     ways: [usize; 2],
@@ -152,6 +158,7 @@ impl World {
             loss: 0,
             cut: false,
             walled: false,
+            no_datagrams: false,
             relays: settings.servers.iter().map(relay).collect(),
             ways: [0; 2],
             random: 0x9e37_79b9_7f4a_7c15,
@@ -197,6 +204,10 @@ impl World {
 
     /// Whom a packet reaches, and how it looks there.
     fn route(&mut self, packet: Packet) -> Option<(usize, Packet)> {
+        let tcp = packet.transport == Transport::Tcp;
+        if self.no_datagrams && !tcp {
+            return None;
+        }
         let find = |address| self.sides.iter().position(|side| side.address == address);
         let from = find(packet.source)?;
         if let Some(to) = find(packet.destination) {
@@ -205,7 +216,9 @@ impl World {
         }
         let (ip, port) = (packet.destination.ip(), packet.destination.port());
         let (server, switchboard) = self.relays.iter_mut().find(|(s, _)| {
-            s.port == port && [s.ipv4.map(Into::into), s.ipv6.map(Into::into)].contains(&Some(ip))
+            is_tcp(s) == tcp
+                && s.port == port
+                && [s.ipv4.map(Into::into), s.ipv6.map(Into::into)].contains(&Some(ip))
         })?;
         let (destination, data) = switchboard.receive(packet.source, &packet.data)?;
         self.ways[1] += 1;
@@ -218,14 +231,14 @@ impl World {
             .sides
             .iter()
             .position(|side| side.address == destination)?;
-        Some((
-            to,
-            Packet {
-                source,
-                destination,
-                data,
-            },
-        ))
+        let transport = packet.transport;
+        let packet = Packet {
+            source,
+            destination,
+            transport,
+            data,
+        };
+        Some((to, packet))
     }
 
     /// Takes everything a side has to say.
@@ -483,6 +496,7 @@ fn packets_of_strangers_change_nothing() {
             let packet = Packet {
                 source,
                 destination: address,
+                transport: Transport::Udp,
                 data: data.clone(),
             };
             world.sides[0].call.receive_packet(world.now, &packet);
@@ -801,6 +815,34 @@ fn a_relay_helps_where_there_is_no_straight_way() {
     }
     // The straight way opens: nobody notices.
     world.walled = false;
+    world.run(SECOND * 5);
+    assert!(world.both_hear(), "{:?}", world.levels());
+    assert_eq!(world.states(), [[State::Connected], [State::Connected]]);
+}
+
+#[test]
+fn a_call_goes_by_tcp_where_only_that_gets_through() {
+    let mut settings = relayed(2);
+    settings.servers[1].kind = ServerKind::Reflector {
+        peer_tag: [2; 16],
+        tcp: true,
+    };
+    let mut world = World::new(&settings);
+    world.no_datagrams = true;
+    world.add_host(0);
+    world.add_host(1);
+    let start = world.now;
+    world.run(SECOND * 5);
+    assert!(world.both_hear(), "{:?}", world.levels());
+    for side in &world.sides {
+        let took = side.heard.unwrap() - start;
+        assert!(took < SECOND * 2, "{took:?}");
+    }
+
+    // Better ways are taken when there are any.
+    world.no_datagrams = false;
+    world.run(SECOND * 5);
+    world.relays.remove(1);
     world.run(SECOND * 5);
     assert!(world.both_hear(), "{:?}", world.levels());
     assert_eq!(world.states(), [[State::Connected], [State::Connected]]);
