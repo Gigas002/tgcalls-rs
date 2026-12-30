@@ -12,3 +12,4 @@ pub use call::Call;
 pub use clock::{Clock, ManualClock, SystemClock};
 pub use error::{Error, Result};
 pub use session::Session;
+pub use tgcalls_rs_core::call::SUPPORTED_VERSIONS;

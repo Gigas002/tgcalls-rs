@@ -354,3 +354,10 @@ looked up again every two seconds. **Why**: the peer learns no more about the de
 needs, no library that lists interfaces is necessary (all of them use `unsafe` or C), and a
 change of network is noticed. The original lists every interface. **Cost**: two peers whose
 only common network isn't the default route (a VPN on one side only) connect through a relay.
+
+## 2026-12-30 clap and tracing-subscriber in the command line
+
+**Decision**: `clap` with derive, and `tracing-subscriber` with only `fmt`, in the `tgcalls-rs`
+binary. **Why**: subcommands with checked values and help texts, and a way to see what a call
+does (`--verbose`). **Alternatives**: `lexopt` or parsing by hand (more code for the same
+errors). **Cost**: none for the library, which uses neither.

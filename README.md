@@ -10,8 +10,13 @@ cargo install --path crates/tgcalls-rs
 
 ## Usage
 
+The library is [`tgcalls-rs-app`](crates/tgcalls-rs-app/README.md). The command line tries
+calls between two peers on this device, without Telegram or a sound card:
+
 ```sh
-tgcalls-rs --help
+tgcalls-rs versions                     # the protocol versions, newest first
+tgcalls-rs call                         # talks for 5 s and reports how it went
+tgcalls-rs call --loss 10 --delay 100   # in a network that loses 10% and takes 100 ms
 ```
 
 ## Development

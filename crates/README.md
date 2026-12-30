@@ -29,7 +29,7 @@ flowchart TD
 | ----- | ---------- | -------------- | ----------------------- |
 | `tgcalls-rs-core` | | | `serde_json` |
 | `tgcalls-rs-app` | `tgcalls-rs-core` | | |
-| `tgcalls-rs` | `tgcalls-rs-app` | | |
+| `tgcalls-rs` | `tgcalls-rs-app` | | `clap`, `tracing-subscriber` |
 <!-- crates:end -->
 
 - **Depends on**: the workspace crates a crate may use; **Tests also use**: the workspace

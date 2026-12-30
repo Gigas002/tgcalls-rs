@@ -1,16 +1,23 @@
-//! `tgcalls-rs`: the command line. Reads its argument, runs [`app::run`] on stdout and turns
-//! the outcome into an exit code; everything else is in modules.
+//! `tgcalls-rs`: tries Telegram's call protocol on this device. Parses the command line, starts
+//! logging, runs the command on stdout and turns the outcome into an exit code; everything
+//! else is in modules.
 
-mod app;
+mod cli;
+mod commands;
+mod error;
+mod logger;
 
 use std::process::ExitCode;
 
+use clap::Parser;
+
 fn main() -> ExitCode {
-    let name = std::env::args().nth(1);
-    match app::run(name.as_deref(), &mut std::io::stdout().lock()) {
+    let cli = cli::Cli::parse();
+    logger::init(cli.verbose);
+    match commands::run(&cli.command, &mut std::io::stdout().lock()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("error: cannot write the output: {e}");
+            eprintln!("error: {e}");
             ExitCode::FAILURE
         }
     }

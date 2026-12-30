@@ -36,6 +36,10 @@ pub use connection::State;
 #[cfg(test)]
 mod tests;
 
+/// The versions of the protocol a call can use, newest first: what a client may put into
+/// `phoneCallProtocol.library_versions`.
+pub const SUPPORTED_VERSIONS: [&str; 1] = ["11.0.0"];
+
 /// The name of the data channel peers tell each other their state on, and of their streams.
 const CHANNEL_LABEL: &str = "data";
 const STREAM_ID: &str = "0";
