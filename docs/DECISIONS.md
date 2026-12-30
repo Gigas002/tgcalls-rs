@@ -361,3 +361,18 @@ only common network isn't the default route (a VPN on one side only) connect thr
 binary. **Why**: subcommands with checked values and help texts, and a way to see what a call
 does (`--verbose`). **Alternatives**: `lexopt` or parsing by hand (more code for the same
 errors). **Cost**: none for the library, which uses neither.
+
+## 2026-12-30 Relays look like one address to WebRTC
+
+**Decision**: a name at a relay (`reflector-1-234.reflector`) gets an IPv6 address from the
+block that leads nowhere (RFC 6666), and all relays together are one local address with a
+protocol label of its own. **Why**: `str0m` only knows addresses, and tries every one of ours
+with every one of the peer's. A name can only be reached from the same relay, so with an
+address for each of ours most pairs would lead nowhere: of the nine that three relays make,
+six, tried before the working ones as often as not. The label keeps names from being tried
+from the device's real addresses. The original leaves those pairs out in WebRTC's port
+allocator, which `str0m` doesn't have.
+
+**Decision**: `getrandom` for the tag in the name, which tells the two sides apart.
+**Why**: it asks the system and nothing else, and was compiled already. **Alternatives**:
+`rand` (a generator that isn't needed for one number per relay).

@@ -16,6 +16,7 @@ bytes.workspace = true
 constant_time_eq.workspace = true
 ctr.workspace = true
 flate2.workspace = true
+getrandom.workspace = true
 opus-pure.workspace = true
 sctp-proto.workspace = true
 serde.workspace = true

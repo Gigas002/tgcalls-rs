@@ -6,6 +6,7 @@
 
 mod candidate;
 mod connection;
+mod relays;
 mod sdp;
 mod voice;
 
@@ -25,10 +26,13 @@ use str0m::{Candidate, Input, Rtc, RtcError};
 use crate::audio::FRAME_LEN;
 use crate::audio::jitter::JitterStats;
 use crate::key::{CallKey, Role};
+use crate::reflector::Name;
+use crate::server::{self, Server};
 use crate::signaling::{MediaState, Message, SignalingLink};
 use crate::{Error, Result};
 use candidate::CandidateLine;
 use connection::Connection;
+use relays::{Found, Received, Relays};
 use voice::{Hearing, Speaking};
 
 pub use connection::State;
@@ -54,8 +58,21 @@ const REPORT_INTERVAL: Duration = Duration::from_secs(1);
 const MAX_HELD_CANDIDATES: usize = 100;
 /// The most packets of the handshake that are kept until there is a way to answer them.
 const MAX_HELD_HANDSHAKE: usize = 16;
+/// The priority of an address at a relay, less the relay's place: what RFC 8445 makes of type
+/// preference 2, as WebRTC has it for relays.
+const RELAY_PRIORITY: u32 = (2 << 24) + (65535 << 8) + 255;
 /// The largest datagram peers send: what fits into an Ethernet frame.
 const MAX_DATAGRAM: usize = 1500;
+
+/// How a call may reach the peer.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Settings {
+    /// Both sides may tell each other their addresses: `phoneCall.p2p_allowed`. If not, all
+    /// goes through a server.
+    pub peer_to_peer: bool,
+    /// The servers that help: `phoneCall.connections`.
+    pub servers: Vec<Server>,
+}
 
 /// What a [`Call`] wants done.
 #[derive(Debug)]
@@ -111,8 +128,11 @@ pub struct Call {
     /// What our last description said.
     described: Option<Described>,
     peer_described: bool,
-    /// Our addresses, and how many of them the peer knows.
-    candidates: Vec<Candidate>,
+    peer_to_peer: bool,
+    relays: Relays,
+    hosts: Vec<Host>,
+    /// Where the peer can reach us, and how many of these addresses it knows.
+    addresses: Vec<Address>,
     announced: usize,
     /// The peer's addresses that came before its description.
     held_candidates: Vec<String>,
@@ -128,6 +148,23 @@ pub struct Call {
     channel: Option<ChannelId>,
     media: MediaState,
     events: VecDeque<Event>,
+}
+
+/// An address of this device.
+#[derive(Debug)]
+struct Host {
+    local: SocketAddr,
+    /// What WebRTC knows it as.
+    candidates: Vec<Candidate>,
+}
+
+/// An address the peer can reach us at.
+#[derive(Debug)]
+struct Address {
+    /// The address of this device it leads to.
+    local: SocketAddr,
+    /// How the peer is told.
+    line: String,
 }
 
 /// Whether an offer asks to connect anew.
@@ -152,7 +189,7 @@ impl Call {
     /// # Errors
     ///
     /// [`Error::Channel`] or [`Error::Audio`] if its parts can't be set up.
-    pub fn new(key: &CallKey, now: Instant) -> Result<Self> {
+    pub fn new(key: &CallKey, settings: &Settings, now: Instant) -> Result<Self> {
         let rtc = Rtc::builder()
             .clear_codecs()
             .enable_opus(true, false)
@@ -174,7 +211,10 @@ impl Call {
             wants_channel: key.role() == Role::Caller,
             described: None,
             peer_described: false,
-            candidates: Vec::new(),
+            peer_to_peer: settings.peer_to_peer,
+            relays: Relays::new(server::relays(&settings.servers)),
+            hosts: Vec::new(),
+            addresses: Vec::new(),
             announced: 0,
             held_candidates: Vec::new(),
             reachable: false,
@@ -206,22 +246,35 @@ impl Call {
         self.hearing.stats()
     }
 
-    /// Adds a UDP address of this device at which the peer may reach it.
+    /// Adds a UDP address of this device, from which it can reach the peer or a server.
     ///
     /// # Errors
     ///
-    /// [`Error::Address`] if no peer could reach it.
+    /// [`Error::Address`] if nobody could answer to it, [`Error::Randomness`] if the system
+    /// fails.
     pub fn add_host(&mut self, now: Instant, address: SocketAddr) -> Result<()> {
+        if self.hosts.iter().any(|host| host.local == address) {
+            return Ok(());
+        }
         let candidate =
             Candidate::host(address, Protocol::Udp).map_err(|_| Error::Address { address })?;
-        let added = self.rtc.add_local_candidate(candidate).cloned();
-        if let Some(candidate) = added.filter(|new| !self.candidates.contains(new)) {
-            self.candidates.push(candidate);
+        self.relays.add_host(now, address)?;
+        self.hosts.push(Host {
+            local: address,
+            candidates: Vec::new(),
+        });
+        if self.peer_to_peer {
+            let line = CandidateLine::parse(&candidate.to_sdp_string());
+            self.add_candidate(address, candidate);
+            self.addresses.extend(line.map(|line| Address {
+                local: address,
+                line: line.plain(address, Protocol::Udp),
+            }));
             self.announce(now);
-            if std::mem::take(&mut self.cut_off) {
-                // The peer would only find out after a while that the old address is gone.
-                self.want_offer(Restart::Yes);
-            }
+        }
+        if std::mem::take(&mut self.cut_off) {
+            // The peer would only find out after a while that the old address is gone.
+            self.want_offer(Restart::Yes);
         }
         Ok(())
     }
@@ -229,12 +282,49 @@ impl Call {
     /// Takes back an address this device doesn't have any more. The call goes on over another
     /// one, if it has any, or gets one.
     pub fn remove_host(&mut self, address: SocketAddr) {
-        while let Some(index) = self.candidates.iter().position(|c| c.addr() == address) {
-            let candidate = self.candidates.remove(index);
-            self.announced -= usize::from(index < self.announced);
+        let Some(index) = self.hosts.iter().position(|host| host.local == address) else {
+            return;
+        };
+        for candidate in self.hosts.remove(index).candidates {
             self.rtc.direct_api().invalidate_candidate(&candidate);
-            self.cut_off = self.candidates.is_empty() && self.state() != State::Connecting;
         }
+        self.relays.remove_host(address);
+        let known = &self.addresses[..self.announced];
+        self.announced = known.iter().filter(|known| known.local != address).count();
+        self.addresses.retain(|known| known.local != address);
+        self.cut_off = self.hosts.is_empty() && self.state() != State::Connecting;
+    }
+
+    fn add_candidate(&mut self, local: SocketAddr, candidate: Candidate) {
+        let host = self.hosts.iter_mut().find(|host| host.local == local);
+        if let Some(host) = host.filter(|host| !host.candidates.contains(&candidate)) {
+            host.candidates
+                .extend(self.rtc.add_local_candidate(candidate).cloned());
+        }
+    }
+
+    /// The peer can reach us at one more relay.
+    fn add_found(&mut self, now: Instant, found: &Found) {
+        let Found {
+            local,
+            stand_in,
+            name,
+            port,
+        } = *found;
+        let candidate = Candidate::relayed(stand_in, local, relays::PROTOCOL);
+        match candidate {
+            Ok(candidate) => self.add_candidate(local, candidate),
+            Err(e) => tracing::warn!("relays can't be used: {e}"),
+        }
+        let priority = RELAY_PRIORITY - (u32::from(name.number) << 8);
+        self.addresses.push(Address {
+            local,
+            line: format!(
+                "candidate:{} 1 udp {priority} {name} {port} typ relay raddr 0.0.0.0 rport 0",
+                name.number
+            ),
+        });
+        self.announce(now);
     }
 
     /// Takes the content of an `updatePhoneCallSignalingData`.
@@ -247,6 +337,19 @@ impl Call {
 
     /// Takes a datagram that came in. One that isn't part of the call is ignored.
     pub fn receive_packet(&mut self, now: Instant, packet: &Packet) {
+        let received = self.relays.receive(packet);
+        while let Some(found) = self.relays.poll_found() {
+            self.add_found(now, &found);
+        }
+        match received {
+            Received::Direct => self.receive_content(now, packet),
+            Received::Relayed(packet) => self.receive_content(now, &packet),
+            Received::Nothing => {}
+        }
+    }
+
+    /// Takes what the peer sent, whichever way it came.
+    fn receive_content(&mut self, now: Instant, packet: &Packet) {
         if packet.data.len() > MAX_DATAGRAM {
             return;
         }
@@ -257,12 +360,11 @@ impl Call {
             self.held_handshake.push_back(packet.clone());
             return;
         }
-        let received = Receive::new(
-            Protocol::Udp,
-            packet.source,
-            packet.destination,
-            &packet.data,
-        );
+        let protocol = match Name::of(packet.source) {
+            Some(_) => relays::PROTOCOL,
+            None => Protocol::Udp,
+        };
+        let received = Receive::new(protocol, packet.source, packet.destination, &packet.data);
         let Ok(received) = received else {
             return;
         };
@@ -358,22 +460,28 @@ impl Call {
             if let Some(data) = self.link.poll_packet() {
                 return Output::Signaling(data);
             }
+            if let Some(hello) = self.relays.poll_hello(now) {
+                return Output::Packet(hello);
+            }
             match self.rtc.poll_output() {
                 Ok(str0m::Output::Transmit(transmit)) => {
                     if !is_check(&transmit.contents) {
                         self.path = Some(transmit.destination);
                     }
-                    return Output::Packet(Packet {
+                    let packet = self.relays.wrap(Packet {
                         source: transmit.source,
                         destination: transmit.destination,
                         data: transmit.contents.into(),
                     });
+                    if let Some(packet) = packet {
+                        return Output::Packet(packet);
+                    }
                 }
                 Ok(str0m::Output::Event(event)) => self.handle_event(now, event),
                 Ok(str0m::Output::Timeout(at)) => {
                     if self.reachable && !self.held_handshake.is_empty() {
                         for packet in std::mem::take(&mut self.held_handshake) {
-                            self.receive_packet(now, &packet);
+                            self.receive_content(now, &packet);
                         }
                         continue;
                     }
@@ -397,6 +505,7 @@ impl Call {
             .map(|last| last + RECEIVE_TIMEOUT);
         [
             self.link.poll_timeout(),
+            self.relays.poll_timeout(),
             self.connection.poll_timeout(),
             silence,
         ]
@@ -527,10 +636,14 @@ impl Call {
         let Some(candidate) = CandidateLine::parse(line) else {
             return;
         };
-        let Some(address) = candidate.address() else {
-            return;
+        let plain = match (candidate.address(), candidate.name()) {
+            (Some(address), _) => candidate.plain(address, Protocol::Udp),
+            (None, Some((name, port))) if self.relays.serve(name, port) => {
+                candidate.plain(name.address(port), relays::PROTOCOL)
+            }
+            _ => return,
         };
-        match Candidate::from_sdp_string(&candidate.plain(address)) {
+        match Candidate::from_sdp_string(&plain) {
             Ok(candidate) => self.rtc.add_remote_candidate(candidate),
             Err(e) => tracing::debug!("an address of the peer is ignored: {e}"),
         }
@@ -596,20 +709,16 @@ impl Call {
         let Some(described) = &self.described else {
             return;
         };
-        let messages: Vec<Message> = self.candidates[self.announced..]
+        let messages: Vec<Message> = self.addresses[self.announced..]
             .iter()
-            .filter_map(|candidate| {
-                // The peer ignores an address with the tag of an earlier description, and that
-                // is what the candidate itself has after a restart.
-                let line = CandidateLine::parse(&candidate.to_sdp_string())?;
-                Some(Message::Candidate {
-                    sdp: format!("{} ufrag {}", line.plain(candidate.addr()), described.ufrag),
-                    mid: described.mid.clone(),
-                    mline: 0,
-                })
+            .map(|address| Message::Candidate {
+                // The peer ignores an address with the tag of an earlier description.
+                sdp: format!("{} ufrag {}", address.line, described.ufrag),
+                mid: described.mid.clone(),
+                mline: 0,
             })
             .collect();
-        self.announced = self.candidates.len();
+        self.announced = self.addresses.len();
         for message in messages {
             self.send(now, &message);
         }

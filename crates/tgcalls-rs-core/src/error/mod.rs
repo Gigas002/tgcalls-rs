@@ -65,6 +65,9 @@ pub enum Error {
         /// The address.
         address: std::net::SocketAddr,
     },
+    /// The system gives no random numbers.
+    #[error("the system gives no random numbers")]
+    Randomness,
 }
 
 /// The crate's result type.

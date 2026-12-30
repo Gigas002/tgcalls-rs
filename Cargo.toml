@@ -22,6 +22,7 @@ constant_time_eq = "0.6"
 ctr = "0.10"
 dcsctp = "0.1"
 flate2 = "1"
+getrandom = "0.4"
 opus-pure = "0.2"
 sctp-proto = "0.11"
 serde = { version = "1", features = ["derive"] }

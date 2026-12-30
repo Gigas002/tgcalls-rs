@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use tgcalls_rs_core::audio::FRAME_LEN;
 use tgcalls_rs_core::audio::jitter::JitterStats;
-use tgcalls_rs_core::call::{Event, Output, Packet, State};
+use tgcalls_rs_core::call::{Event, Output, Packet, Settings, State};
 use tgcalls_rs_core::key::CallKey;
 use tgcalls_rs_core::signaling::MediaState;
 use tokio::sync::mpsc;
@@ -102,25 +102,27 @@ pub struct Call {
 }
 
 impl Call {
-    /// Starts a call with the key both sides agreed on; must be called in a tokio runtime.
-    /// What the call has to say comes out of the receiver.
+    /// Starts a call with the key both sides agreed on and what the server says of it; must be
+    /// called in a tokio runtime. What the call has to say comes out of the receiver.
     ///
     /// # Errors
     ///
     /// [`Error::Call`] if it can't be set up.
     pub fn start(
         key: &CallKey,
+        settings: &Settings,
         ports: Ports,
     ) -> Result<(Self, mpsc::UnboundedReceiver<CallEvent>)> {
-        Self::start_checking(key, ports, NETWORK_CHECK)
+        Self::start_checking(key, settings, ports, NETWORK_CHECK)
     }
 
     fn start_checking(
         key: &CallKey,
+        settings: &Settings,
         ports: Ports,
         network_check: Duration,
     ) -> Result<(Self, mpsc::UnboundedReceiver<CallEvent>)> {
-        let call = tgcalls_rs_core::Call::new(key, clock::now())?;
+        let call = tgcalls_rs_core::Call::new(key, settings, clock::now())?;
         let (commands, inbox) = mpsc::channel(COMMANDS);
         // Not bounded, for a call can't wait: what it says is little, whoever sends it packets.
         let (events, receiver) = mpsc::unbounded_channel();

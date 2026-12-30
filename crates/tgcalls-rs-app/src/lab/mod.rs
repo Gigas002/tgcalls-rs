@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use tgcalls_rs_core::audio::{FRAME_LEN, SAMPLE_RATE};
-use tgcalls_rs_core::call::State;
+use tgcalls_rs_core::call::{Settings, State};
 use tgcalls_rs_core::key::{CallKey, KEY_LEN, Role};
 use tokio::sync::mpsc;
 
@@ -144,7 +144,11 @@ impl Peer {
         };
         // Both sides are here: the key protects nothing.
         let key = CallKey::new(&[1; KEY_LEN], role)?;
-        let (call, events) = Call::start(&key, ports)?;
+        let settings = Settings {
+            peer_to_peer: true,
+            servers: Vec::new(),
+        };
+        let (call, events) = Call::start(&key, &settings, ports)?;
         Ok(Self {
             call,
             events,

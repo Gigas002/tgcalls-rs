@@ -1,9 +1,10 @@
 //! Telegram calls that run, for a client to embed: give a [`Call`] the key both sides agreed
-//! on, a microphone and a speaker, and pass on its signaling.
+//! on, what the server says of the call, a microphone and a speaker, and pass on its
+//! signaling.
 //!
 //! ```no_run
 //! use tgcalls_rs_app::call::{Call, CallEvent, Microphone, Ports, Speaker};
-//! use tgcalls_rs_app::{CallKey, FRAME_LEN, KEY_LEN, Role, State};
+//! use tgcalls_rs_app::{CallKey, FRAME_LEN, KEY_LEN, Role, Server, ServerKind, Settings, State};
 //!
 //! struct Silence;
 //!
@@ -18,9 +19,18 @@
 //! }
 //!
 //! # async fn send_signaling_data(data: Vec<u8>) {}
-//! # async fn example(shared_key: [u8; KEY_LEN]) -> tgcalls_rs_app::Result<()> {
+//! # async fn example(shared_key: [u8; KEY_LEN], peer_tag: [u8; 16]) -> tgcalls_rs_app::Result<()> {
 //! let key = CallKey::new(&shared_key, Role::Caller)?;
-//! let (call, mut events) = Call::start(&key, Ports::new(Silence, Silence))?;
+//! // One for every `phoneConnection` of the `phoneCall`.
+//! let server = Server {
+//!     id: 1,
+//!     ipv4: Some([192, 0, 2, 1].into()),
+//!     ipv6: None,
+//!     port: 598,
+//!     kind: ServerKind::Reflector { peer_tag, tcp: false },
+//! };
+//! let settings = Settings { peer_to_peer: false, servers: vec![server] };
+//! let (call, mut events) = Call::start(&key, &settings, Ports::new(Silence, Silence))?;
 //! // Whatever `updatePhoneCallSignalingData` brings goes to `call.receive_signaling`.
 //! while let Some(event) = events.recv().await {
 //!     match event {
@@ -45,6 +55,7 @@ pub use call::Call;
 pub use error::{Error, Result};
 pub use tgcalls_rs_core::audio::jitter::JitterStats;
 pub use tgcalls_rs_core::audio::{FRAME_LEN, SAMPLE_RATE};
-pub use tgcalls_rs_core::call::{SUPPORTED_VERSIONS, State};
+pub use tgcalls_rs_core::call::{SUPPORTED_VERSIONS, Settings, State};
 pub use tgcalls_rs_core::key::{CallKey, KEY_LEN, Role};
+pub use tgcalls_rs_core::server::{Server, ServerKind};
 pub use tgcalls_rs_core::signaling::{MediaState, Rotation, VideoState};

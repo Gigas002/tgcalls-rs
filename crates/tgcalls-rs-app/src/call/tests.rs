@@ -42,6 +42,13 @@ impl Speaker for Ear {
     }
 }
 
+fn direct() -> Settings {
+    Settings {
+        peer_to_peer: true,
+        servers: Vec::new(),
+    }
+}
+
 struct Side {
     call: Call,
     events: mpsc::UnboundedReceiver<CallEvent>,
@@ -60,7 +67,7 @@ impl Side {
             conditions: Conditions::PERFECT,
         };
         let key = CallKey::new(&[3; KEY_LEN], role).unwrap();
-        let (call, events) = Call::start_checking(&key, ports, FRAME).unwrap();
+        let (call, events) = Call::start_checking(&key, &direct(), ports, FRAME).unwrap();
         Self {
             call,
             events,
@@ -143,7 +150,8 @@ async fn a_call_takes_no_commands_after_a_port_failed() {
         }
     }
     let key = CallKey::new(&[3; KEY_LEN], Role::Callee).unwrap();
-    let (call, mut events) = Call::start(&key, Ports::new(Broken, Ear::default())).unwrap();
+    let (call, mut events) =
+        Call::start(&key, &direct(), Ports::new(Broken, Ear::default())).unwrap();
     assert_eq!(events.recv().await, None);
     assert!(matches!(call.set_muted(true).await, Err(Error::Over)));
     assert!(matches!(call.stop().await, Err(Error::Over)));

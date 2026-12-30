@@ -3,6 +3,8 @@ use std::collections::BTreeMap;
 use super::*;
 use crate::audio::signals;
 use crate::key::KEY_LEN;
+use crate::reflector::Switchboard;
+use crate::server::ServerKind;
 
 const FRAME: Duration = Duration::from_millis(20);
 const SECOND: Duration = Duration::from_secs(1);
@@ -21,8 +23,8 @@ struct Side {
 }
 
 impl Side {
-    fn new(role: Role, now: Instant) -> Self {
-        let call = Call::new(&key(role), now).unwrap();
+    fn new(role: Role, settings: &Settings, now: Instant) -> Self {
+        let call = Call::new(&key(role), settings, now).unwrap();
         let last = match role {
             Role::Caller => 1,
             Role::Callee => 2,
@@ -81,6 +83,32 @@ fn key(role: Role) -> CallKey {
     CallKey::new(&[7; KEY_LEN], role).unwrap()
 }
 
+/// Straight to the peer, without any server.
+fn direct() -> Settings {
+    Settings {
+        peer_to_peer: true,
+        servers: Vec::new(),
+    }
+}
+
+/// Through any of this many relays.
+fn relayed(count: u8) -> Settings {
+    let server = |n| Server {
+        id: i64::from(n) * 1000,
+        ipv4: Some([192, 0, 2, n].into()),
+        ipv6: Some([0x2001, 0xdb8, 0, 0, 0, 0, 0, n.into()].into()),
+        port: 598,
+        kind: ServerKind::Reflector {
+            peer_tag: [n; 16],
+            tcp: false,
+        },
+    };
+    Settings {
+        peer_to_peer: false,
+        servers: (1..=count).map(server).collect(),
+    }
+}
+
 enum Mail {
     Signaling(Vec<u8>),
     Packet(Packet),
@@ -99,17 +127,23 @@ struct World {
     /// How many packets in a hundred get lost.
     loss: u64,
     cut: bool,
+    /// Nothing gets through from one side straight to the other.
+    walled: bool,
+    relays: Vec<(Server, Switchboard)>,
+    /// How many packets went straight to the other side, and through relays.
+    ways: [usize; 2],
     random: u64,
     inputs: usize,
 }
 
 impl World {
     /// Two calls that don't know their addresses yet.
-    fn new() -> Self {
+    fn new(settings: &Settings) -> Self {
         let now = Instant::now();
+        let relay = |server: &Server| (server.clone(), Switchboard::default());
         let mut world = Self {
             now,
-            sides: [Side::new(Role::Caller, now), Side::new(Role::Callee, now)],
+            sides: [Role::Caller, Role::Callee].map(|role| Side::new(role, settings, now)),
             mail: BTreeMap::new(),
             sent: 0,
             next_frame: now,
@@ -117,6 +151,9 @@ impl World {
             signaling_delay: Duration::from_millis(100),
             loss: 0,
             cut: false,
+            walled: false,
+            relays: settings.servers.iter().map(relay).collect(),
+            ways: [0; 2],
             random: 0x9e37_79b9_7f4a_7c15,
             inputs: 0,
         };
@@ -127,7 +164,12 @@ impl World {
 
     /// Two calls that do.
     fn with_hosts() -> Self {
-        let mut world = Self::new();
+        Self::with(&direct())
+    }
+
+    /// Two calls that do and may use this.
+    fn with(settings: &Settings) -> Self {
+        let mut world = Self::new(settings);
         world.add_host(0);
         world.add_host(1);
         world
@@ -153,11 +195,44 @@ impl World {
         self.cut || self.random % 100 < self.loss
     }
 
+    /// Whom a packet reaches, and how it looks there.
+    fn route(&mut self, packet: Packet) -> Option<(usize, Packet)> {
+        let find = |address| self.sides.iter().position(|side| side.address == address);
+        let from = find(packet.source)?;
+        if let Some(to) = find(packet.destination) {
+            self.ways[0] += 1;
+            return (to != from && !self.walled).then_some((to, packet));
+        }
+        let (ip, port) = (packet.destination.ip(), packet.destination.port());
+        let (server, switchboard) = self.relays.iter_mut().find(|(s, _)| {
+            s.port == port && [s.ipv4.map(Into::into), s.ipv6.map(Into::into)].contains(&Some(ip))
+        })?;
+        let (destination, data) = switchboard.receive(packet.source, &packet.data)?;
+        self.ways[1] += 1;
+        let ip = match destination {
+            SocketAddr::V4(_) => server.ipv4?.into(),
+            SocketAddr::V6(_) => server.ipv6?.into(),
+        };
+        let source = SocketAddr::new(ip, port);
+        let to = self
+            .sides
+            .iter()
+            .position(|side| side.address == destination)?;
+        Some((
+            to,
+            Packet {
+                source,
+                destination,
+                data,
+            },
+        ))
+    }
+
     /// Takes everything a side has to say.
     fn collect(&mut self, side: usize) {
         self.inputs += 1;
         loop {
-            let (at, mail) = match self.sides[side].call.poll(self.now) {
+            let (at, to, mail) = match self.sides[side].call.poll(self.now) {
                 Output::Timeout(at) => {
                     self.sides[side].timeout = at;
                     return;
@@ -166,19 +241,19 @@ impl World {
                     self.sides[side].events.push(event);
                     continue;
                 }
-                Output::Signaling(data) => (self.signaling_delay, Mail::Signaling(data)),
+                Output::Signaling(data) => (self.signaling_delay, 1 - side, Mail::Signaling(data)),
                 Output::Packet(packet) => {
-                    let from = self.sides[side].address;
-                    let to = self.sides[1 - side].address;
-                    if self.lost() || (packet.source, packet.destination) != (from, to) {
+                    if self.lost() {
                         continue;
                     }
-                    (self.delay, Mail::Packet(packet))
+                    let Some((to, packet)) = self.route(packet) else {
+                        continue;
+                    };
+                    (self.delay, to, Mail::Packet(packet))
                 }
             };
             self.sent += 1;
-            self.mail
-                .insert((self.now + at, self.sent), (1 - side, mail));
+            self.mail.insert((self.now + at, self.sent), (to, mail));
         }
     }
 
@@ -285,7 +360,7 @@ fn sound_survives_a_bad_network() {
 
 #[test]
 fn addresses_found_late_are_announced() {
-    let mut world = World::new();
+    let mut world = World::new(&direct());
     world.run(SECOND * 2);
     assert_eq!(world.states(), [[], []]);
     world.add_host(1);
@@ -433,7 +508,7 @@ impl Script {
         let now = Instant::now();
         Self {
             now,
-            call: Call::new(&key(role), now).unwrap(),
+            call: Call::new(&key(role), &direct(), now).unwrap(),
             link: SignalingLink::new(&key(role.peer()), now).unwrap(),
         }
     }
@@ -633,7 +708,7 @@ fn addresses_of_the_peer_are_kept_up_to_a_limit() {
 #[test]
 fn an_address_nobody_can_reach_is_refused() {
     let now = Instant::now();
-    let mut call = Call::new(&key(Role::Caller), now).unwrap();
+    let mut call = Call::new(&key(Role::Caller), &direct(), now).unwrap();
     let address = SocketAddr::from(([0, 0, 0, 0], 4000));
     let refused = call.add_host(now, address);
     assert!(matches!(refused, Err(Error::Address { address: a }) if a == address));
@@ -641,7 +716,7 @@ fn an_address_nobody_can_reach_is_refused() {
 
 #[test]
 fn debug_output_has_no_secrets() {
-    let call = Call::new(&key(Role::Caller), Instant::now()).unwrap();
+    let call = Call::new(&key(Role::Caller), &direct(), Instant::now()).unwrap();
     let text = format!("{call:?}");
     assert!(text.starts_with("Call { role: Caller, state: Connecting"));
     assert!(!text.contains("ufrag") && !text.contains("pwd"));
@@ -651,7 +726,7 @@ fn debug_output_has_no_secrets() {
 fn a_connection_takes_no_longer_than_it_has_to() {
     // Which of the peers' first packets come too early depends on the moment.
     for wait in 0..8 {
-        let mut world = World::new();
+        let mut world = World::new(&direct());
         world.add_host(1);
         world.run(SECOND * 3 + Duration::from_millis(wait * 17));
         world.add_host(0);
@@ -661,5 +736,112 @@ fn a_connection_takes_no_longer_than_it_has_to() {
             let took = side.heard.unwrap() - start;
             assert!(took < Duration::from_millis(700), "{wait}: {took:?}");
         }
+    }
+}
+
+#[test]
+fn a_relay_carries_a_call_that_may_not_go_straight() {
+    let mut world = World::with(&relayed(3));
+    let start = world.now;
+    world.run(SECOND * 5);
+    assert!(world.both_hear(), "{:?}", world.levels());
+    assert_eq!(world.states(), [[State::Connected], [State::Connected]]);
+    assert_eq!(world.ways[0], 0);
+    for side in &world.sides {
+        let took = side.heard.unwrap() - start;
+        assert!(took < SECOND, "{took:?}");
+        // The peer isn't told where this device is.
+        let own = side.address.ip().to_string();
+        assert_eq!(side.call.addresses.len(), 3);
+        for address in &side.call.addresses {
+            assert!(!address.line.contains(&own), "{address:?}");
+        }
+    }
+}
+
+#[test]
+fn a_relay_joins_different_networks() {
+    let mut world = World::new(&relayed(2));
+    world.sides[1].address = "[2001:db8::99]:4000".parse().unwrap();
+    world.add_host(0);
+    world.add_host(1);
+    world.run(SECOND * 3);
+    assert!(world.both_hear(), "{:?}", world.levels());
+}
+
+#[test]
+fn the_straight_way_is_preferred() {
+    let settings = Settings {
+        peer_to_peer: true,
+        ..relayed(2)
+    };
+    let mut world = World::with(&settings);
+    world.run(SECOND * 5);
+    world.ways = [0; 2];
+    world.run(SECOND * 5);
+    assert!(world.both_hear(), "{:?}", world.levels());
+    let [straight, relayed] = world.ways;
+    assert!(straight > 500 && relayed < 100, "{:?}", world.ways);
+}
+
+#[test]
+fn a_relay_helps_where_there_is_no_straight_way() {
+    let settings = Settings {
+        peer_to_peer: true,
+        ..relayed(2)
+    };
+    let mut world = World::with(&settings);
+    world.walled = true;
+    let start = world.now;
+    world.run(SECOND * 5);
+    assert!(world.both_hear(), "{:?}", world.levels());
+    for side in &world.sides {
+        let took = side.heard.unwrap() - start;
+        assert!(took < SECOND, "{took:?}");
+    }
+    // The straight way opens: nobody notices.
+    world.walled = false;
+    world.run(SECOND * 5);
+    assert!(world.both_hear(), "{:?}", world.levels());
+    assert_eq!(world.states(), [[State::Connected], [State::Connected]]);
+}
+
+#[test]
+fn a_relayed_call_goes_on_in_another_network() {
+    for side in [0, 1] {
+        let mut world = World::with(&relayed(2));
+        world.run(SECOND * 5);
+        world.move_host(side, SocketAddr::from(([10, 0, 1, 2], 5000)));
+        world.run(SECOND);
+        assert!(world.both_hear(), "{side}: {:?}", world.levels());
+        world.run(SECOND * 10);
+        assert_eq!(world.states(), [[State::Connected], [State::Connected]]);
+    }
+}
+
+#[test]
+fn a_call_goes_on_when_its_relay_fails() {
+    let mut world = World::with(&relayed(2));
+    world.run(SECOND * 5);
+    world.relays.remove(0);
+    world.run(SECOND * 8);
+    // It was the one in use.
+    let back = [State::Connected, State::Reconnecting, State::Connected];
+    assert_eq!(world.states(), [back, back]);
+    assert!(world.both_hear(), "{:?}", world.levels());
+}
+
+#[test]
+fn names_at_unknown_relays_are_ignored() {
+    let mut script = Script::new(Role::Callee);
+    let (sdp, _) = offer_of(&mut peer());
+    script.say(&Message::Offer { sdp });
+    for host in ["reflector-9-5.reflector", "100::9:0:5", "example.com"] {
+        let said = script.say(&Message::Candidate {
+            sdp: format!("candidate:1 1 udp 2 {host} 598 typ relay raddr 0.0.0.0 rport 0"),
+            mid: "0".into(),
+            mline: 0,
+        });
+        assert_eq!(said, []);
     }
 }
