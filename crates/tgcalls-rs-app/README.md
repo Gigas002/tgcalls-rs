@@ -1,26 +1,16 @@
 # tgcalls-rs-app
 
-tgcalls-rs's use cases: everything a frontend does with the domain apart from drawing it and
-reading input (loading, a session in use, saving), shared by the CLI, the TUI and any later
-frontend, so none of them copies that logic. It owns the IO the domain needs, on paths and
-values it is given (never `Cli`, never a config file), and the **ports** frontends inject:
-what a test can't use for real sits behind a small trait with a real implementation and a
-hand-written fake (docs/ARCHITECTURE.md §7.7).
+Calls that run: the protocol of `tgcalls-rs-core` with real sockets and a real clock, on
+tokio. This is the crate a Telegram client uses; its first page of documentation
+([`src/lib.rs`](src/lib.rs)) shows how. What a client brings along sits behind small traits,
+the **ports**: `Microphone`, `Speaker` and `Interfaces` (docs/ARCHITECTURE.md §7.7).
 
 May depend on: `tgcalls-rs-core` ([crates/README.md](../README.md)).
 
-- [`clock`](src/clock/mod.rs): the `Clock` port, `SystemClock` and `ManualClock` (the fake
-  tests drive).
-- [`session`](src/session/mod.rs): a `Session` in use: the greeting, the counter, how long
-  it has been open by the clock it is given.
+- [`call`](src/call/mod.rs): a private call: the task that runs it, its events, its ports.
+- [`network`](src/network/mod.rs): this device's addresses, the sockets on them, and a worse
+  network to try calls in.
+- [`lab`](src/lab/mod.rs): a call between two peers on this device, and how it went.
 
-```rust
-use tgcalls_rs_app::{Clock, Session, SystemClock};
-
-let clock = SystemClock::start();
-let mut session = Session::new("world", 10, clock.now());
-session.increment();
-println!("{} ({:?})", session.greeting(), session.elapsed(clock.now()));
-```
-
-Features: `extra` (forwards `tgcalls-rs-core/extra`; adds `Session::extra_greeting`).
+Feature `audio-processing` (off by default): the microphone's sound is cleaned of echo and
+noise before it is sent, as `Ports::cleaning` says. Leave it out where the system does this.

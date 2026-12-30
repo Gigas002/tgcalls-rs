@@ -8,10 +8,26 @@ Telegram calls in Rust: the protocol and media of tgcalls, without C or C++
 cargo install --path crates/tgcalls-rs
 ```
 
+To let it use this system's microphones and speakers (Linux, with PipeWire or PulseAudio;
+Windows, not tried yet), add `--features devices`.
+
 ## Usage
 
+The library is [`tgcalls-rs-app`](crates/tgcalls-rs-app/README.md), and
+[`tgcalls-rs-devices`](crates/tgcalls-rs-devices/README.md) for microphones and speakers. The
+command line tries calls between two peers on this device, without Telegram or a sound card:
+
 ```sh
-tgcalls-rs --help
+tgcalls-rs versions                     # the protocol versions, newest first
+tgcalls-rs call                         # talks for 5 s and reports how it went
+tgcalls-rs call --loss 10 --delay 100   # in a network that loses 10% and takes 100 ms
+tgcalls-rs call --relay                 # through a relay, as calls that hide addresses do
+tgcalls-rs call --relay tcp             # through one that is reached by TCP
+tgcalls-rs call --parameters '{"network_use_mtproto": true}'   # as the server may ask for
+
+# With the feature `devices`:
+tgcalls-rs devices                      # the microphones and speakers
+tgcalls-rs call --devices               # speak, and hear yourself as the other side would
 ```
 
 ## Development

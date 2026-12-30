@@ -240,3 +240,311 @@ versions; the manifests change for a new major. **Alternatives**: full `x.y.z`
 requirements (every update edits the manifests). **Cost**: the manifests no longer state
 the lowest version the code works with; a minimal-versions resolution could pick a release
 without an API the code uses.
+
+## 2026-12-30 AGPL-3.0-only
+
+**Decision** (the user): AGPL-3.0; `-only`, not `-or-later`. **Why**: the protocols are
+reimplemented from tgcalls, whose `LICENSE` is LGPL version 3 with no "or any later
+version". LGPL-3.0 section 2(b) allows using it under GPL-3.0, whose section 13 allows
+combining it with AGPL-3.0 code, but neither allows a later version. tgrs
+(AGPL-3.0-or-later) can use the library; the combination is then under version 3.
+**Alternatives**: LGPL-3.0 as the original (the user prefers the AGPL). **Cost**: programs
+that aren't under the GPL-3.0 or AGPL-3.0 can't use the library.
+
+## 2026-12-30 The crates are named tgcalls-rs
+
+**Decision**: `tgcalls-rs`, `tgcalls-rs-core` and `tgcalls-rs-app`. **Why**: `tgcalls` is
+taken on crates.io by another project. **Alternatives**: `tgcalls` in the repository and
+another name when published (two names for one crate).
+
+## 2026-12-30 The protocol does no IO
+
+**Decision**: everything the protocol does lives in `tgcalls-rs-core` as state machines:
+packets, samples and the time go in; packets, samples, events and the next deadline come
+out. `tgcalls-rs-app` holds the only sockets, timers and threads. **Why**: the original
+spreads a call over four threads and dozens of posted tasks, and its own comments record
+the races that caused (an answer applied after the offer it answers was replaced, state read
+after stop). State machines have one order of events, run in tests without waiting or
+sockets, and work under any runtime. **Alternatives**: async tasks and channels per part (the
+same races, in Rust). **Cost**: the driver has to feed every deadline.
+
+## 2026-12-30 Which protocol versions
+
+**Decision**: 11.0.0 first, then 10.0.0 and 7.0.0, 8.0.0, 9.0.0, 12.0.0, 13.0.0. Not
+implemented: 2.7.7 and 5.0.0, 14.0.0, and 18.0.0 and 19.0.0. **Why**: 11.0.0 is the version
+official apps agree on by default; 2.7.7 and 5.0.0 are no longer registered by tgcalls;
+14.0.0 is a compatibility shim of one app; 18.0.0 and 19.0.0 are A/B variants with the same
+wire format as 11.0.0. Both sides advertise their versions and the call uses a common one,
+so a missing version is never negotiated. **Alternatives**: 13.0.0 first (its channel
+protocol replaces SDP with messages of its own, so it can't be tested against anything but
+tgcalls).
+
+## 2026-12-30 RustCrypto for the packets' encryption
+
+**Decision**: `aes`, `ctr`, `sha2` and `zeroize` from RustCrypto, and `constant_time_eq`.
+**Why**: the protocol fixes AES-256-CTR and SHA-256; these are pure Rust, use the
+processor's AES and SHA instructions when it has them, and need no OpenSSL. `zeroize` wipes
+keys. **Alternatives**: OpenSSL or BoringSSL as the original (C); `ring` and `aws-lc-rs` (C
+and assembly, no plain CTR); `subtle` for the comparison (last released in 2024, over the
+one year ARCHITECTURE.md §10.2 allows). **Cost**: small; `str0m` brings an older major of
+the same crates.
+
+## 2026-12-30 JSON and gzip in the core
+
+**Decision**: `serde_json` is allowed in `tgcalls-rs-core` (crates/README.md), which also uses
+`flate2` with its Rust backend. **Why**: signaling messages *are* gzipped JSON objects: here
+they are the wire protocol, not a file format a frontend chooses, and the encryption around
+them is the core's. **Alternatives**: message types in the core and their JSON in
+`tgcalls-rs-app` (the encrypted channel would be split over two crates, and could only be
+tested in the upper one). **Cost**: none new in the dependency tree of a Telegram client.
+
+## 2026-12-30 sctp-proto for the signaling channel
+
+**Decision**: `sctp-proto` 0.11 (with `bytes`, its packet type) under our own `SctpChannel`;
+`dcsctp`, WebRTC's SCTP in Rust, only in tests, as the peer. **Why**: it does no IO, forbids
+`unsafe`, and is the SCTP `str0m` uses. Tested against `dcsctp`, the implementation behind
+tgcalls' own channel, in both roles, with loss, repetition and reordering. Two things are
+handled around it: its client panics on an incoming INIT, which tgcalls' callee does send,
+and its server starts an association for every INIT; `SctpChannel` lets neither reach it.
+**Alternatives**: `dcsctp` for both (a second SCTP in the program, and less used outside
+WebRTC); our own (thousands of lines). **Cost**: until `str0m` moves from `sctp-proto` 0.10,
+two versions of it are compiled.
+
+## 2026-12-30 opus-pure for the voice codec
+
+For encoding replaced by [opus-rs](#2026-12-30-opus-rs-encodes-opus-pure-decodes).
+
+**Decision**: `opus-pure` 0.2. **Why**: measured on 11 s of recorded speech against libopus
+1.6.1: every packet decodes to the same final range as libopus (bit-exact decoding), and its
+encoder is as good (mean spectral distance to the original at 32 kb/s 2.67 dB, libopus
+2.63 dB; with 10% of the packets lost and rebuilt 2.87 dB, libopus 2.81 dB). A minute takes
+632 ms to encode (libopus 605 ms) and 75 ms to decode (110 ms). It has no dependencies.
+**Alternatives**: `opus-rs` (same quality, a minute takes 944 ms to encode); `ropus` (its
+build script needs a C compiler); libopus (C). **Cost**: it uses `unsafe` for its SIMD, in its
+own code only; it is young (August 2026), so the comparison above should be repeated when its
+minor version changes.
+
+## 2026-12-30 str0m for WebRTC
+
+Its feature `rust-crypto` is off again, since it isn't without C:
+[our own choice of cryptography](#2026-12-30-our-own-choice-of-webrtcs-cryptography).
+
+**Decision**: `str0m` 0.26 with only its `rust-crypto` feature, in RTP mode, under our own
+`Call`. **Why**: version 11.0.0 of the protocol is WebRTC, and `str0m` does all of it (ICE,
+DTLS, SRTP, SDP, data channels) without IO and, with that feature, without C. In RTP mode it
+hands over packets as they come: its frame mode holds sound back after a loss, which is the
+jitter buffer's to decide. Four things are handled around it: sound is written only while
+there is a connection, since `str0m` would queue it and everything after it would be late;
+handshake packets that come before there is a way to answer are kept, since `str0m` drops
+them and the peer repeats them only after seconds; a connection counts by what comes over
+the path in use, since `str0m` holds on to a dead one for 20 s and more; and loss is
+reported every second instead of every five. **Alternatives**: `webrtc-rs` (does its own IO,
+far more code); our own ICE, DTLS and SRTP (thousands of lines where mistakes are
+vulnerabilities); libwebrtc (C++). **Cost**: 66 more crates to compile, among them an older
+major of the RustCrypto ones and `sctp-proto` 0.10 beside our 0.11.
+
+## 2026-12-30 tokio for the driver
+
+**Decision**: `tokio` with `net`, `time`, `sync`, `rt` and `macros`, in `tgcalls-rs-app` only.
+**Why**: grammers and tgrs run on it, so a call is a task of the runtime that is there
+anyway. The core does no IO and knows nothing of it. **Alternatives**: a thread for each call
+with blocking sockets (no dependency, but every client would bridge it to its runtime);
+`async-io` or `smol` (a second runtime in the same program). **Cost**: none for a client that
+has it already.
+
+## 2026-12-30 One address per family, found by its route
+
+**Decision**: a call uses the address the system would send from, for IPv4 and for IPv6,
+looked up again every two seconds. **Why**: the peer learns no more about the device than it
+needs, no library that lists interfaces is necessary (all of them use `unsafe` or C), and a
+change of network is noticed. The original lists every interface. **Cost**: two peers whose
+only common network isn't the default route (a VPN on one side only) connect through a relay.
+
+## 2026-12-30 clap and tracing-subscriber in the command line
+
+**Decision**: `clap` with derive, and `tracing-subscriber` with only `fmt`, in the `tgcalls-rs`
+binary. **Why**: subcommands with checked values and help texts, and a way to see what a call
+does (`--verbose`). **Alternatives**: `lexopt` or parsing by hand (more code for the same
+errors). **Cost**: none for the library, which uses neither.
+
+## 2026-12-30 Relays look like one address to WebRTC
+
+**Decision**: a name at a relay (`reflector-1-234.reflector`) gets an IPv6 address from the
+block that leads nowhere (RFC 6666), and all relays together are one local address with a
+protocol label of its own. **Why**: `str0m` only knows addresses, and tries every one of ours
+with every one of the peer's. A name can only be reached from the same relay, so with an
+address for each of ours most pairs would lead nowhere: of the nine that three relays make,
+six, tried before the working ones as often as not. The label keeps names from being tried
+from the device's real addresses. The original leaves those pairs out in WebRTC's port
+allocator, which `str0m` doesn't have.
+
+**Decision**: `getrandom` for the tag in the name, which tells the two sides apart.
+**Why**: it asks the system and nothing else, and was compiled already. **Alternatives**:
+`rand` (a generator that isn't needed for one number per relay).
+
+## 2026-12-30 turn-client-proto for STUN and TURN
+
+**Decision**: `turn-client-proto` 0.8 speaks with STUN and TURN servers; `turn-server-proto`
+of the same project is one in the tests. **Why**: `str0m` leaves gathering addresses to its
+user, and its own STUN messages are made for checks between peers: they refuse a server's
+answer, which isn't signed, and can't ask for an allocation. This one does no IO, is pure
+Rust, and uses the RustCrypto crates we have. **Alternatives**: writing it ourselves (STUN
+is small, but TURN's allocations, permissions, channels and nonces are not); `turn` of
+`webrtc-rs` (does its own IO). **Cost**: 11 more crates; those that only the tests need come
+with the server.
+
+A STUN server is asked only if the call may go straight to the peer, and only until there is
+a connection: the packets of the call keep the way open then. The original asks all along.
+
+A TURN server is a STUN server too, as in WebRTC. The first check to each address of the
+peer waits until the server lets it through, which saves the 100 ms after which WebRTC
+would repeat it. Only the server's IPv4 address is asked for, as in WebRTC.
+
+## 2026-12-30 The bitrate of a voice call follows its queue
+
+**Decision**: the microphone gets 8 to 32 kbit/s, less when the way to the peer and back
+takes more than 150 ms longer than at best (what the peer's sound waited is left out: that
+is not our way) or more than 10% get lost, and slowly more when it doesn't. **Why**: the
+original sends the same whatever happens. In the simulation, a link of 48 kbit/s then holds
+back half a second of sound all the time and a tenth of it is lost; now 44 kbit/s are enough
+for a call without gaps, and 36 kbit/s for one with few. **Alternatives**: `str0m`'s
+estimate, as WebRTC makes it: it doesn't go below 40 kbit/s, and takes a quarter of what a
+voice call sends for itself. Video will use it.
+
+The reports and header extensions such an estimate needs are left out of voice calls: they
+take 48 instead of 63 kbit/s now (the commit that did it guessed 55).
+
+## 2026-12-30 sonora cleans the microphone's sound
+
+**Decision**: `sonora` 0.3 for echo cancellation, noise suppression and gain control, with
+the settings of WebRTC's voice engine, behind the feature `audio-processing`, off by default.
+**Why**: it is WebRTC's own processing, which the original uses, ported to Rust. A client
+whose system does this (PipeWire can) needs none of it. **Alternatives**:
+`webrtc-audio-processing` (C++); `aec3` (the echo only); `nnnoiseless` (noise only).
+**Cost**: 12 more crates with `unsafe` in the SIMD parts; 0.8% of a processor core.
+
+## 2026-12-30 Addresses are tried again instead of an ICE restart
+
+**Decision**: in the versions that negotiate streams, the credentials a side connects with
+never change during a call. A connection that is lost, or a way that goes silent while the
+peer is heard another way, makes a side check all addresses again by itself. **Why**: new
+credentials are WebRTC's way to say that a side has moved, and the message to say so exists;
+but libwebrtc doesn't take them for an address that it uses already ("A selected connection
+exists. Skip creating connection") and refuses the checks that carry them, so after an outage
+of a few seconds tgcalls never came back. Found by calling tgcalls itself. **Alternatives**:
+new credentials only for a new address (then the peer still needs its 2.5 to 7 s to leave the
+old one, so nothing is won). **Cost**: against tgcalls, a side that moves is heard again
+after 2 to 7 s in these versions, and after 0.3 s in 10.0.0 and 11.0.0, which can restart.
+
+## 2026-12-30 A DTLS provider of our own, over the same `dimpl`
+
+**Decision**: `dimpl`, which `str0m` uses for DTLS, is a direct dependency, and a provider of
+ours sets it up: what gets lost of a handshake is sent again after 100 ms instead of 1 s.
+Addresses are checked again after 50 ms instead of 250 ms. Both waits double each time.
+**Why**: `str0m` has no setting for the first, and a handshake is several datagrams that must
+all arrive. Measured in the simulation, 200 calls each, until both sides hear the other:
+
+| Network, one way | Half of the calls | 90% | 99% |
+| ---------------- | ----------------- | --- | --- |
+| 5% loss, 30 ms | 0.82 s, now 0.86 s | 1.56 s, now 0.92 s | 2.82 s, now 1.06 s |
+| 10% loss, 30 ms | 0.94 s, now 0.86 s | 2.32 s, now 1.02 s | 4.28 s, now 1.42 s |
+| 10% loss, 150 ms | 1.66 s, now 1.66 s | 2.66 s, now 2.06 s | 8.66 s, now 2.86 s |
+| 20% loss, 30 ms | 1.50 s, now 0.90 s | 4.10 s, now 1.44 s | 10.1 s, now 3.24 s |
+
+libwebrtc does the same with BoringSSL (50 ms, or twice the round trip), but not with OpenSSL,
+which Telegram Desktop has: it sends again after 1 s and 3 s, whatever we do. Of 56 calls with
+it at 10% loss, 45 connected within 0.6 s, 8 after 1 s, 2 after 3 s and one not in 6 s, the
+length of the test. **Alternatives**: `str0m`'s provider. **Cost**: 100 lines, and
+`dimpl` has to be of the major that `str0m` uses, or nothing compiles; on a slow network a
+handshake may be sent twice, 1.3 kB.
+
+## 2026-12-30 Encryption with the call's key around a WebRTC without cryptography
+
+**Decision**: where the server asks for `network_use_mtproto`, `str0m` gets a handshake that is
+over at once and a cipher that copies, and `Shield` encrypts each of its packets with the
+call's key, as tgcalls does. `Shield` is the only one that hands out that cryptography, and
+drops what it doesn't recognize instead of sending it.
+**Why**: `str0m` can't do without DTLS and SRTP, but lets both be replaced. Encrypting what
+goes over the network twice would cost a header and a tag that the peer doesn't expect.
+**Alternatives**: real SRTP with known keys, decrypted again before the call's key is applied:
+the same amount of code and twice the work; a change in `str0m`. **Cost**: 16 bytes for each
+packet are made room for and taken away again; without DTLS a call has no key of its own, so
+whoever learns the call's key later can read what was recorded. That is the server's choice,
+and the call's key is only made for one call.
+
+## 2026-12-30 opus-rs encodes, opus-pure decodes
+
+**Decision**: voice is encoded by `opus-rs` 0.1 and decoded by `opus-pure` 0.2. **Why**:
+`opus-pure` 0.2.7 doesn't restart its speech encoder when the codec goes from music back to
+speech, as every decoder does. What follows is a burst as loud as a sample can be, out of a
+voice of a fifth of that. The comparison this codec was chosen by was an average, and missed
+it. Measured on 8 minutes of voice, music, noise and pauses, with a bitrate from 8 to 32 kbit/s
+that changes twice a second, all decoded by libopus 1.6.1:
+
+| Encoder | Frames more than twice as loud as what was said | Worst | A second takes |
+| ------- | ----------------------------------------------- | ----- | -------------- |
+| libopus | 176 of 24404 | 4.2 times | 18.2 ms |
+| `opus-rs` | 173 | 4.1 times | 24.0 ms |
+| `opus-pure` | 452 | 30.8 times | 16.0 ms |
+| `opus-pure`, restarted by a patch | 341 | 10.6 times | 20.1 ms |
+
+`opus-pure` still decodes: without loss, what it makes of 4 minutes differs from libopus by a
+rounding, what `opus-rs` makes of them by up to 1006 of 32768. Neither panicked on 980 thousand broken
+packets. **Alternatives**: only ever telling `opus-pure` that it hears speech (226 frames, worst
+10.7 times); `opus-rs` for both. **Cost**: two libraries for one codec; `opus-rs` uses `unsafe`
+for its SIMD too, and has no required dependencies. When either gets a new minor version, both
+comparisons should be repeated.
+
+## 2026-12-30 PulseAudio's protocol for microphones and speakers on Linux
+
+**Decision**: `pulseaudio` 0.3, in a crate of its own that a client may leave out. **Why**: it
+speaks the protocol of the sound server in Rust, without a C library, and both PulseAudio and
+PipeWire answer to it: a desktop has one of them. Through two virtual devices of a
+PipeWire 1.6, sound takes 104 to 126 ms from the microphone of one side to the speaker of the
+other, of which 48 ms are the call's; both devices together take 6% of a processor core. A
+device that is unplugged, and a sound server that is started again, are survived.
+**Alternatives**: `cpal` (links libasound, which is C); `pipewire` (links libpipewire); ALSA's
+devices without a server (a desktop's server holds them). **Cost**: `unsafe` in two places; each connection is a thread,
+which we end ourselves, for the crate leaves it waiting; it says nothing when the server ends a
+stream, so we look every 2 s whether sound still moves; it clears 1 MiB for each piece it reads.
+
+## 2026-12-30 Our own choice of WebRTC's cryptography
+
+**Decision**: `call/crypto` supplies `str0m` with its ciphers, hashes and certificates, from
+RustCrypto (`aes`, `aes-gcm`, `ctr`, `hmac`, `sha1`, `sha2`, `p256`, `x509-cert`); `str0m`'s
+feature `rust-crypto` is off, and `deny.toml` bans what links or compiles C. **Why**: that
+feature makes its certificates with `rcgen`, which brings `aws-lc-rs` along, a library in C;
+and `dimpl` prefers it for the handshake as soon as it is there. So everything needed a C
+compiler, for every system it was built for, against the rule that C is only in features that
+are off by default. `aws-lc` is a good library, and an optional feature with it would fit into
+`call/crypto`; it isn't there because it wins nothing for a call:
+
+| | with `aws-lc` | RustCrypto |
+| --- | --- | --- |
+| AES-128-GCM, 80 / 160 / 1200 bytes | 99 / 112 / 308 ns | 81 / 107 / 350 ns |
+| connected after (median of 20 calls on one device) | 37.5 ms | 14 ms |
+| CPU time of a 10 s call, both sides (median of 4) | 560 ms | 549 ms |
+| the program | 8.6 MB | 9.2 MB |
+
+The certificate is as WebRTC's (P-256, `CN=WebRTC`), but valid from 2000 to 2050: the core has
+no clock, and peers look only at the fingerprint. The ciphers write into the packet's buffer
+instead of allocating, and are tested with the examples of RFC 2202, 3711 and 7714 and FIPS 180
+and 197; calls with the original tgcalls (8.0.0, 11.0.0 and 13.0.0, both roles) work as before.
+**Alternatives**: `aws-lc-rs` or `ring` (C and assembly); `rcgen` with our own signer (a second
+ASN.1 library, while `dimpl` has `x509-cert` already); the certificate's bytes by hand.
+**Cost**: about 360 lines of ours that call ciphers, though none that implement one. 29 crates
+fewer to compile.
+
+## 2026-12-30 WASAPI for microphones and speakers on Windows
+
+**Decision**: `wasapi` 0.29, and `windows-core` 0.101 to open the apartment its objects live
+in, both only on Windows. **Why**: `wasapi` is a thin layer over Windows' own interface
+without `unsafe` on our side. It converts sound to 48 kHz mono itself, calls us when a device
+wants something, and has streams that follow the default device when the user chooses another
+one. Streams are marked as a call, so that Windows lowers other sound. **Alternatives**:
+`cpal` (follows the default device too, but doesn't mark a stream as a call; on Linux it links
+C, so it would be for Windows only as well); the `windows` crate alone (every call is `unsafe`,
+which this workspace forbids). **Cost**: it needs Windows 10
+version 1607; which default device a stream follows, the one for calls or the one for
+everything else, isn't documented; the apartment stays open for as long as the process.
+**Unknown**: it has only been compiled and linted for Windows, from Linux. Nobody has run it.

@@ -9,10 +9,17 @@ repository.workspace = true
 
 [dependencies]
 tgcalls-rs-core.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
 
 [features]
 default = []
-extra = ["tgcalls-rs-core/extra"]
+# Echo cancellation, noise suppression and gain control for microphones.
+audio-processing = ["tgcalls-rs-core/audio-processing"]
 
 [lints]
 workspace = true

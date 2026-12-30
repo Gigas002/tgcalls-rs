@@ -15,10 +15,13 @@ flowchart TD
     subgraph frontends [Frontends: binaries]
         cli[tgcalls-rs: the command line]
     end
+    tgcalls_rs_devices[tgcalls-rs-devices: this system's microphones and speakers]
     tgcalls_rs_app[tgcalls-rs-app: use cases, ports]
     tgcalls_rs_core[tgcalls-rs-core: domain, no IO]
 
     cli --> tgcalls_rs_app
+    cli --> tgcalls_rs_devices
+    tgcalls_rs_devices --> tgcalls_rs_app
     tgcalls_rs_app --> tgcalls_rs_core
 ```
 
@@ -27,9 +30,10 @@ flowchart TD
 <!-- crates:begin -->
 | Crate | Depends on | Tests also use | Restricted dependencies |
 | ----- | ---------- | -------------- | ----------------------- |
-| `tgcalls-rs-core` | | | |
+| `tgcalls-rs-core` | | | `serde_json` |
 | `tgcalls-rs-app` | `tgcalls-rs-core` | | |
-| `tgcalls-rs` | `tgcalls-rs-app` | | |
+| `tgcalls-rs-devices` | `tgcalls-rs-app` | | `pulseaudio`, `wasapi`, `windows-core` |
+| `tgcalls-rs` | `tgcalls-rs-app`, `tgcalls-rs-devices` | | `clap`, `tracing-subscriber` |
 <!-- crates:end -->
 
 - **Depends on**: the workspace crates a crate may use; **Tests also use**: the workspace
@@ -40,7 +44,8 @@ flowchart TD
   it; every other library (`serde`, `thiserror`, `tracing` ...) is free to use by the rules
   of ARCHITECTURE.md §10. The restricted libraries:
   <!-- restricted:begin -->
-  `clap`, `crossterm`, `dirs`, `ratatui`, `serde_json`, `toml`, `tracing-subscriber`
+  `clap`, `crossterm`, `dirs`, `pulseaudio`, `ratatui`, `serde_json`, `toml`, `tracing-subscriber`,
+  `wasapi`, `windows-core`
   <!-- restricted:end -->
   A project adds its own (a GUI toolkit, a database driver) to this list when it adopts
   them.
@@ -53,6 +58,7 @@ flowchart TD
 | ------- | ----- | -------- |
 | Domain rules, types and state | `tgcalls-rs-core` | anything with IO or UI |
 | Use cases (loading, a session, saving), IO on paths it is given, the ports (`Clock`) | `tgcalls-rs-app` | the core, the frontends (they call it) |
+| Microphones and speakers: which there are, and what the system calls them | `tgcalls-rs-devices`, which a client may leave out | the core, the app (it has ports for them) |
 | The command line: parsing, config, settings, logging, output | `tgcalls-rs` | libraries |
 
 **Headless first**: everything the project does runs without a UI (the core and the use

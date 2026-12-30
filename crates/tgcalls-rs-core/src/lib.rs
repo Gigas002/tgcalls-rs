@@ -1,12 +1,20 @@
-//! tgcalls-rs's domain: rules, types and state, with no IO and no UI.
-//!
-//! The template's placeholders, [`counter`] and [`greeting`], are replaced by the
-//! project's own modules.
+//! The protocol of Telegram calls, with no IO: packets, samples and the time go in, and
+//! packets, samples and events come out.
 
-pub mod counter;
-pub mod greeting;
+pub mod audio;
+pub mod call;
+mod error;
+pub mod key;
+pub mod packet;
+pub mod parameters;
+pub mod reflector;
+pub mod server;
+pub mod signaling;
+pub mod version;
 
-pub use counter::Counter;
-#[cfg(feature = "extra")]
-pub use greeting::extra_greet;
-pub use greeting::greet;
+pub use call::Call;
+pub use error::{Error, Result};
+pub use key::{CallKey, Role};
+pub use parameters::Parameters;
+pub use server::{Credentials, Server, ServerKind};
+pub use version::{SUPPORTED_VERSIONS, Version};
